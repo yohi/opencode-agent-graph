@@ -1,0 +1,220 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { canHandlePanelKey, cellWidth, formatRow, sanitizeLabel } from "../src/presentation.ts"
+import type { GraphNode, TreeRow } from "../src/types.ts"
+
+function mk(extra: Partial<GraphNode> = {}, depth = 0, isLast = true, anc: boolean[] = []): TreeRow {
+  const node: GraphNode = {
+    id: "s1",
+    agent: "build",
+    modelProvenance: "unknown",
+    currentStatus: "running",
+    tools: [],
+    locationRelation: "unknown",
+    ...extra,
+  }
+  return { id: node.id, depth, isLast, ancestorContinues: anc, node }
+}
+
+test("sanitizeLabel strips ANSI/ESC, controls, bidi", () => {
+  assert.equal(sanitizeLabel("\x1b[31mred\x1b[0m"), "red")
+  assert.equal(sanitizeLabel("a\x1b]0;title\x07b"), "ab")
+  assert.equal(sanitizeLabel("a\x00b\x07c\x7fd\u0085e\u009bf"), "abcdef")
+  assert.equal(sanitizeLabel("a\u202eb\u2066c\u2069d\u200ee\u200ff\u061cg"), "abcdefg")
+  assert.equal(sanitizeLabel("a\nb\tc"), "abc")
+  assert.equal(sanitizeLabel("plain"), "plain")
+})
+
+test("cellWidth: ascii, CJK, emoji, combining", () => {
+  assert.equal(cellWidth("abc"), 3)
+  assert.equal(cellWidth("日本"), 4)
+  assert.equal(cellWidth("😀"), 2)
+  assert.equal(cellWidth("e\u0301"), 1)
+  assert.equal(cellWidth("👨‍👩‍👧"), 2)
+})
+
+function maxW(row: TreeRow, width: number, ascii: boolean): void {
+  const r = formatRow(row, width, ascii)
+  assert.ok(cellWidth(r.primary) <= width, `primary ${r.primary} > ${width}`)
+  if (r.detail !== undefined) assert.ok(cellWidth(r.detail) <= width, `detail ${r.detail} > ${width}`)
+}
+
+test("formatRow never overflows for CJK/emoji/combining/long model ids", () => {
+  const row = mk(
+    {
+      agent: "日本語エージェント😀e\u0301",
+      observedModel: { providerID: "p", modelID: "very-long-model-identifier-".repeat(5) },
+      modelProvenance: "current-observed",
+      elapsedMs: 65000,
+      tools: [1, 2, 3, 4].map((i) => ({ id: `t${i}`, name: `tool日本${i}`, state: "running" as const })),
+    },
+    3,
+    false,
+    [false, true, false],
+  )
+  for (let w = 1; w <= 120; w++) {
+    maxW(row, w, false)
+    maxW(row, w, true)
+  }
+})
+
+test("formatRow width tiers", () => {
+  const row = mk({ agent: "build", currentStatus: "running" })
+  const narrow = formatRow(row, 23, false)
+  assert.equal(narrow.detail, undefined)
+  assert.ok(!narrow.primary.includes("running"))
+  const compact = formatRow(row, 24, false)
+  assert.equal(compact.detail, undefined)
+  assert.ok(compact.primary.includes("build") && compact.primary.includes("running"))
+  const mid = formatRow(row, 39, false)
+  assert.equal(mid.detail, undefined)
+  assert.ok(mid.primary.includes("build") && mid.primary.includes("running"))
+  const wide = formatRow(
+    mk({ observedModel: { providerID: "anthropic", modelID: "m1" }, modelProvenance: "current-observed", elapsedMs: 5000 }),
+    40,
+    false,
+  )
+  assert.ok(wide.detail?.includes("anthropic/m1"))
+  assert.ok(wide.detail?.includes("current"))
+  assert.ok(wide.detail?.includes("5s"))
+})
+
+test("formatRow reserves status before truncating long agents at 24–39 columns", () => {
+  for (const width of [24, 30, 39]) {
+    const longAgent = mk(
+      { agent: "agent-name-that-is-much-too-long", currentStatus: "idle", lastOutcome: "interrupted" },
+      2,
+      false,
+      [false, true],
+    )
+    const result = formatRow(longAgent, width, false)
+    assert.ok(result.primary.includes("idle (interrupted)"), result.primary)
+    maxW(longAgent, width, false)
+
+    const shortAgent = mk({ agent: "build", currentStatus: "running" })
+    const short = formatRow(shortAgent, width, false)
+    assert.ok(short.primary.includes("build") && short.primary.includes("running"), short.primary)
+    maxW(shortAgent, width, false)
+  }
+})
+
+test("formatRow: provenance labels distinct; tools max 3", () => {
+  const d = (extra: Partial<GraphNode>) => formatRow(mk(extra), 100, false).detail ?? ""
+  const m = { providerID: "p", modelID: "m" }
+  const cur = d({ observedModel: m, modelProvenance: "current-observed" })
+  const last = d({ observedModel: m, modelProvenance: "last-observed" })
+  const sel = d({ selectedModel: m, modelProvenance: "selected" })
+  const unk = d({ modelProvenance: "unknown" })
+  assert.equal(new Set([cur, last, sel, unk]).size, 4)
+  assert.match(cur, /current/)
+  assert.match(last, /last/)
+  assert.match(sel, /selected/)
+  assert.match(unk, /unknown/)
+  const tools = ["t1", "t2", "t3", "t4", "t5"].map((n) => ({ id: n, name: n, state: "running" as const }))
+  const td = d({ tools: tools.slice(0, 3), runningToolCount: tools.length })
+  assert.ok(td.includes("t1") && td.includes("t3"))
+  assert.ok(!td.includes("t4"))
+})
+
+test("formatRow: cross-location and unknown location/tool states are distinct at detail width", () => {
+  const different = formatRow(
+    mk({ locationRelation: "different-directory", runningToolCount: 2, tools: [{ id: "t", name: "edit", state: "running" }] }),
+    40,
+    false,
+  )
+  const unknown = formatRow(
+    mk({ locationRelation: "unknown" }),
+    40,
+    false,
+  )
+  assert.match(different.primary, /cross-location/)
+  assert.match(different.detail ?? "", /2 running.*edit/)
+  assert.match(unknown.primary, /location unknown/)
+  assert.match(unknown.detail ?? "", /tools: \?/)
+})
+
+test("formatRow sanitizes labels and connectors have ascii fallback", () => {
+  const evil = mk({ agent: "\x1b[31mevil\u202e" }, 2, false, [false, true])
+  const u = formatRow(evil, 60, false).primary
+  const a = formatRow(evil, 60, true).primary
+  assert.ok(!u.includes("\x1b") && !u.includes("\u202e"))
+  assert.ok(u.includes("│") && u.includes("├"))
+  assert.ok(a.includes("|") && a.includes("+--"))
+  assert.ok(!/[^\x20-\x7e]/.test(a))
+  const last = formatRow(mk({}, 1, true, [false]), 60, true).primary
+  assert.ok(last.includes("`--"))
+  assert.ok(formatRow(mk({}, 1, true, [false]), 60, false).primary.includes("└"))
+})
+
+test("canHandlePanelKey only when all true", () => {
+  for (let i = 0; i < 16; i++) {
+    const [a, b, c, d] = [!!(i & 1), !!(i & 2), !!(i & 4), !!(i & 8)]
+    assert.equal(canHandlePanelKey(a, b, c, d), i === 15)
+  }
+})
+
+test("sanitizeLabel strips line separators, zero-width/format chars, tags", () => {
+  assert.equal(sanitizeLabel("a\u2028b\u2029c"), "abc")
+  assert.equal(sanitizeLabel("a\u200bb\u200cc\u200dd\u2060e\ufefff\u206ag\u206fh"), "abcdefgh")
+  assert.equal(sanitizeLabel("a\u{e0001}\u{e0041}\u{e007f}b"), "ab")
+})
+
+test("provenance tag survives long model IDs at every detail width", () => {
+  const m = { providerID: "prov", modelID: "very-long-model-identifier-".repeat(6) }
+  const cases: [Partial<GraphNode>, string][] = [
+    [{ observedModel: m, modelProvenance: "current-observed" }, "current"],
+    [{ observedModel: m, modelProvenance: "last-observed" }, "last"],
+    [{ selectedModel: m, modelProvenance: "selected" }, "selected"],
+    [{ modelProvenance: "unknown" }, "unknown"],
+  ]
+  for (const [extra, tag] of cases) {
+    for (let w = 40; w <= 150; w++) {
+      for (const ascii of [false, true]) {
+        const d = formatRow(mk({ ...extra, elapsedMs: 9000 }), w, ascii).detail ?? ""
+        assert.ok(d.includes(tag), `${tag} missing at ${w}: ${d}`)
+        assert.ok(cellWidth(d) <= w)
+      }
+    }
+  }
+})
+
+test("40-column detail keeps Tool state visible ahead of long model names", () => {
+  const longModel = {
+    providerID: "provider-name-that-is-deliberately-long",
+    modelID: "model-name-that-is-deliberately-long",
+  }
+  const running = formatRow(
+    mk({
+      observedModel: longModel,
+      modelProvenance: "current-observed",
+      runningToolCount: 12,
+      tools: [{ id: "t1", name: "representative-tool-name", state: "running" }],
+    }),
+    40,
+    false,
+  )
+  const unknown = formatRow(
+    mk({ observedModel: longModel, modelProvenance: "current-observed" }),
+    40,
+    false,
+  )
+  assert.match(running.detail ?? "", /tools:\s*12 running/)
+  assert.match(unknown.detail ?? "", /tools:\s*\?/)
+  assert.ok(running.detail?.includes("repres…"))
+  assert.ok(cellWidth(running.detail ?? "") <= 40)
+  assert.ok(cellWidth(unknown.detail ?? "") <= 40)
+})
+
+test("ascii connectors have equal width per level", () => {
+  const w = (r: TreeRow) => formatRow(r, 100, true).primary.indexOf("build")
+  assert.equal(w(mk({}, 1, false, [false])), w(mk({}, 1, true, [false])))
+  const deepVert = w(mk({}, 3, true, [false, true, true]))
+  const deepBlank = w(mk({}, 3, true, [false, false, false]))
+  assert.equal(deepVert, deepBlank)
+  assert.equal(w(mk({}, 2, true, [false, true])) - w(mk({}, 1, true, [false])), 4)
+})
+
+test("empty-after-sanitize agent falls back to placeholder", () => {
+  assert.ok(formatRow(mk({ agent: "\x1b[31m\u202e" }), 60, false).primary.includes("agent"))
+  assert.ok(formatRow(mk({ agent: "" }), 30, true).primary.includes("agent"))
+})
