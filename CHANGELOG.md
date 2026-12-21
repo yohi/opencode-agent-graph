@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/yohi/opencode-agent-graph/compare/v0.1.1...v0.2.0) (2026-12-21)
+
+
+### Features
+
+* GitHub Packages 公開を追加 ([e84c851](https://github.com/yohi/opencode-agent-graph/commit/e84c85116ea61260d80cecbfd9666c2e8ffb393f))
+* GitHub Packages 公開を追加 ([3c52eed](https://github.com/yohi/opencode-agent-graph/commit/3c52eedfd7cb36decae03ef9201c4d45f2d63b54))
+
 ## [0.1.1](https://github.com/yohi/opencode-agent-graph/compare/v0.1.0...v0.1.1) (2026-12-21)
 
 
