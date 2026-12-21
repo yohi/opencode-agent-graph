@@ -11,7 +11,7 @@
   "files": [
     "src",
     "README.md",
-    "docs",
+    "docs/compatibility.md",
     "LICENSE"
   ],
   "scripts": {
