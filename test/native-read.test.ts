@@ -815,6 +815,26 @@ test("committed revert stays unknown when bounded commit evidence is evicted", a
   assert.deepEqual(port.messages(retainedID).assistants.map((item) => item.messageID), ["a1"])
 })
 
+test("clearing a revert does not discard unverified committed-boundary evidence", async () => {
+  const transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+
+  // No transcript was observed before commit, so its boundary cannot be verified.
+  spy.emit({ id: "commit", type: "session.revert.committed", data: { sessionID: "R", to: "a2" } })
+  spy.emit({ id: "clear", type: "session.revert.cleared", data: { sessionID: "R" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+
+  assert.deepEqual(port.messages("R"), { assistants: [], boundaryKnown: false })
+})
+
 test("read port messages: children pages also record revert boundaries", async () => {
   const spy = readContext({
     list: async () => ({ data: [rawSession({ id: "C", parentID: "R", revert: undefined })], cursor: {} }),

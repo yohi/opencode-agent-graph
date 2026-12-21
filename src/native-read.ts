@@ -462,12 +462,16 @@ export function createReadPort(context: Context): ReadPort {
             event.state === "committed" && event.boundaryID !== undefined
               ? committedBoundary(baseline, event.boundaryID)
               : undefined
+          const discardedCommitEvidence = committedBoundaries.has(event.sessionID)
           committedBoundaries.delete(event.sessionID)
           eventRevision++
           const previous = boundaryRevision.get(event.sessionID)
           boundaryRevision.set(event.sessionID, {
             revision: revision(event.sessionID) + 1,
-            committedEvidenceLost: event.state === "committed" ? false : (previous?.committedEvidenceLost ?? false),
+            committedEvidenceLost:
+              event.state === "committed"
+                ? false
+                : (previous?.committedEvidenceLost ?? false) || discardedCommitEvidence,
           })
           if (event.state === "committed") {
             committedBoundaries.set(event.sessionID, {
