@@ -339,6 +339,42 @@ test("newly discovered child activity is unknown until covered by an active poll
   assert.equal(controller.snapshot().nodes.find((node) => node.id === "N")?.currentStatus, "running")
 })
 
+test("a child created during a stale membership read stays unknown until a post-creation active poll", async () => {
+  const { port, clock, controller } = await started()
+  const staleActive = deferred<ReadonlySet<string>>()
+  const followupActive = deferred<ReadonlySet<string>>()
+  let activeCalls = 0
+  port.activeImpl = () => {
+    activeCalls++
+    return activeCalls === 1 ? staleActive.promise : followupActive.promise
+  }
+
+  const membershipGate = deferred<void>()
+  let rootReads = 0
+  port.childrenImpl = async (parent) => {
+    if (parent === "R" && ++rootReads === 1) await membershipGate.promise
+    const records = port.world.filter((record) => record.parentID === parent)
+    return { records: parent === "R" && rootReads === 1 ? records.filter((record) => record.id !== "N") : records }
+  }
+
+  controller.refresh()
+  await flush()
+  port.world = [...port.world, rec("N", "R")]
+  port.emit({ kind: "structure", sessionID: "N", parentID: "R", action: "created" })
+  clock.advance(LIMITS.debounceMs)
+  membershipGate.resolve()
+  await flush()
+
+  staleActive.resolve(new Set())
+  await flush()
+
+  assert.equal(activeCalls, 2)
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "N")?.currentStatus, "unknown")
+  followupActive.resolve(new Set(["N"]))
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "N")?.currentStatus, "running")
+})
+
 test("revert event immediately hides message projections until a post-event sync succeeds", async () => {
   const world = [rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })]
   const { port, clock, controller } = await started(world, ["C"])

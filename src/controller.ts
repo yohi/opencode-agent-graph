@@ -265,7 +265,9 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         for (const id of degraded) if (!ids.has(id)) degraded.delete(id)
         if (activeIds) activeIds = new Set([...activeIds].filter((id) => ids.has(id)))
         if (activeScope) activeScope = new Set([...activeScope].filter((id) => ids.has(id)))
-        for (const id of activeUncovered.keys()) if (!ids.has(id)) activeUncovered.delete(id)
+        for (const [id, eventSeq] of activeUncovered) {
+          if (!ids.has(id) && eventSeq <= startSeq && result.completeness === "complete") activeUncovered.delete(id)
+        }
         if (dirty || pendingMemberRevert) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
         if (membershipAgain) {
           membershipAgain = false
