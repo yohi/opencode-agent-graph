@@ -13,6 +13,7 @@ import {
   isOwnPanel,
   navigateSelected,
   navigationMessage,
+  panelKeyRun,
   panelKeysEnabled,
   panelLayout,
   registerPlugin,
@@ -527,4 +528,14 @@ test("navigateSelected: rejected / stale / failed never navigate and map to fixe
   assert.equal(navigationMessage("rejected"), MESSAGES.navigateRejected)
   assert.equal(navigationMessage("stale"), MESSAGES.navigateStale)
   assert.equal(navigationMessage("failed"), MESSAGES.navigateFailed)
+})
+
+test("panelKeyRun: non-interactive (summary width / unfocused) returns false so the Host keeps the key", () => {
+  let ran = 0
+  const run = panelKeyRun(() => false, () => void ran++)
+  assert.equal(run(), false)
+  assert.equal(ran, 0)
+  const live = panelKeyRun(() => true, () => void ran++)
+  assert.equal(live(), undefined)
+  assert.equal(ran, 1)
 })

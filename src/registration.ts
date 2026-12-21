@@ -67,6 +67,18 @@ export function panelKeysEnabled(input: { readonly name: string; readonly focuse
 }
 
 /**
+ * Wraps a panel key action for KeymapCommand.run. When the panel is not interactive
+ * (summary width or not focused) it returns false, which the public keymap contract
+ * defines as "continue", so the Host receives the key instead of a silent no-op.
+ */
+export function panelKeyRun(interactive: () => boolean, action: () => void): () => false | void {
+  return () => {
+    if (!interactive()) return false
+    action()
+  }
+}
+
+/**
  * Summary text shared by Sidebar and Panel. Uses only counts and fixed enums
  * (completeness / freshness / reason); never agent names, titles or IDs.
  */

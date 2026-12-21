@@ -9,6 +9,7 @@ import {
   isOwnPanel,
   navigateSelected,
   navigationMessage,
+  panelKeyRun,
   panelKeysEnabled,
   panelLayout,
   sessionRouteID,
@@ -107,13 +108,12 @@ export function AgentGraphPanel(props: {
   const interactive = () => keysEnabled() && layout().mode !== "summary"
 
   const move = (delta: -1 | 1) => {
-    if (!interactive()) return
     const next = moveSelection(rows(), selected(), delta)
     if (next !== undefined) setSelected(next)
   }
 
   const enter = () => {
-    if (!interactive() || navigating) return
+    if (navigating) return
     const router = props.context.ui.router
     const capture = captureNavigation(rows(), selected(), props.controller.snapshot(), router.current())
     if (capture === undefined) return
@@ -139,20 +139,18 @@ export function AgentGraphPanel(props: {
       })
   }
 
-  const fullscreen = () => {
-    if (!keysEnabled()) return
-    props.input.toggleFullscreen()
-  }
+  const fullscreen = () => props.input.toggleFullscreen()
 
   // Removed by the host when this component is disposed (layer returns void, not a disposer).
   props.context.keymap.layer(() => ({
     enabled: keysEnabled,
     target: () => target(),
     commands: [
-      { title: "Agent Graph: previous", group: "Agent Graph", bind: "up", run: () => move(-1) },
-      { title: "Agent Graph: next", group: "Agent Graph", bind: "down", run: () => move(1) },
-      { title: "Agent Graph: open session", group: "Agent Graph", bind: "return", run: enter },
-      { title: "Agent Graph: toggle fullscreen", group: "Agent Graph", bind: "f", run: fullscreen },
+      // Not interactive (summary width / unfocused) => run returns false and the Host keeps the key.
+      { title: "Agent Graph: previous", group: "Agent Graph", bind: "up", run: panelKeyRun(interactive, () => move(-1)) },
+      { title: "Agent Graph: next", group: "Agent Graph", bind: "down", run: panelKeyRun(interactive, () => move(1)) },
+      { title: "Agent Graph: open session", group: "Agent Graph", bind: "return", run: panelKeyRun(interactive, enter) },
+      { title: "Agent Graph: toggle fullscreen", group: "Agent Graph", bind: "f", run: panelKeyRun(keysEnabled, fullscreen) },
     ],
   }))
 
