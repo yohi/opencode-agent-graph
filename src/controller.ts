@@ -92,6 +92,8 @@ export function createController(port: ReadPort, clock: Clock): Controller {
   let membershipAgain = false
   /** Structure events seen while a membership read is in flight. */
   let membershipEvents: Array<{ sessionID: SessionId; parentID?: SessionId }> = []
+  /** Reverts received before the generation's first membership snapshot is known. */
+  const pendingReverts = new Set<SessionId>()
   /** Known nodes whose structure changed since the last clean read. */
   const structureUncertain = new Set<SessionId>()
 
@@ -242,6 +244,15 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         membership = result
         memberIds = ids
         records = new Map(result.records.map((r) => [r.id, r]))
+        let pendingMemberRevert = false
+        for (const id of pendingReverts) {
+          pendingReverts.delete(id)
+          if (ids.has(id)) pendingMemberRevert = true
+          else {
+            messageBlocked.delete(id)
+            messageRevision.delete(id)
+          }
+        }
         if (activeIds && activeScope === undefined) activeScope = new Set(ids)
         for (const id of currentStarts.keys()) if (!ids.has(id)) currentStarts.delete(id)
         if (dirty) markUncertain()
@@ -253,7 +264,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         if (activeIds) activeIds = new Set([...activeIds].filter((id) => ids.has(id)))
         if (activeScope) activeScope = new Set([...activeScope].filter((id) => ids.has(id)))
         for (const id of activeUncovered.keys()) if (!ids.has(id)) activeUncovered.delete(id)
-        if (dirty) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
+        if (dirty || pendingMemberRevert) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
         if (membershipAgain) {
           membershipAgain = false
           fetchMembership()
@@ -369,17 +380,22 @@ export function createController(port: ReadPort, clock: Clock): Controller {
       if (parentID !== undefined && memberIds.has(parentID)) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
       return
     }
-    if (!memberIds.has(sessionID)) return
-    structureUncertain.add(sessionID)
+    if (!affectsScope) return
+    if (memberIds.has(sessionID)) structureUncertain.add(sessionID)
     markUncertain()
     publish()
     setTimer("debounce", LIMITS.debounceMs, fetchMembership)
   }
 
   function onRevert(event: Extract<ReadEvent, { kind: "revert" }>) {
-    if (!memberIds.has(event.sessionID)) return
+    if (membership && !memberIds.has(event.sessionID)) return
     messageRevision.set(event.sessionID, (messageRevision.get(event.sessionID) ?? 0) + 1)
     messageBlocked.add(event.sessionID)
+    if (!membership) {
+      pendingReverts.add(event.sessionID)
+      publish()
+      return
+    }
     publish()
     setTimer("debounce", LIMITS.debounceMs, fetchMembership)
   }
@@ -417,6 +433,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
     membershipBusy = false
     membershipAgain = false
     membershipEvents = []
+    pendingReverts.clear()
     structureUncertain.clear()
     activeIds = undefined
     activeScope = undefined

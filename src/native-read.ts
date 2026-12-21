@@ -217,12 +217,17 @@ function matchesCommittedBoundary(items: unknown, boundary: CommittedBoundary): 
 }
 
 function matchesTranscriptCheckpoint(previous: OrderedTranscript, next: OrderedTranscript): boolean {
-  if (previous.beginningKnown !== next.beginningKnown) return false
-  if (previous.ids.length === next.ids.length && previous.ids.every((id, index) => next.ids[index] === id)) return true
+  if (
+    previous.beginningKnown === next.beginningKnown &&
+    previous.ids.length === next.ids.length &&
+    previous.ids.every((id, index) => next.ids[index] === id)
+  ) {
+    return true
+  }
   if (previous.beginningKnown && next.beginningKnown) {
     return next.ids.length > previous.ids.length && previous.ids.every((id, index) => next.ids[index] === id)
   }
-  if (previous.beginningKnown || next.beginningKnown) return false
+  if (next.beginningKnown) return false
   for (let overlap = Math.min(previous.ids.length, next.ids.length) - 1; overlap > 0; overlap--) {
     const previousSuffix = previous.ids.slice(-overlap)
     if (previousSuffix.every((id, index) => next.ids[index] === id)) return true

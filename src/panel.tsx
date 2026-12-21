@@ -13,6 +13,7 @@ import {
   panelKeysEnabled,
   panelLayout,
   sessionRouteID,
+  settleNavigation,
   summaryLines,
 } from "./registration.ts"
 import { flattenTree, moveSelection, resolveSelection } from "./tree.ts"
@@ -119,26 +120,28 @@ export function AgentGraphPanel(props: {
     if (capture === undefined) return
     navigating = true
     setNotice(undefined)
-    void navigateSelected(capture, {
-      canNavigate: (id) => props.controller.canNavigate(id),
-      proofValid: (proof) => props.controller.navigationValid(proof),
-      stillCurrent: (c) =>
-        interactive() &&
-        alive &&
-        leaseSession === c.routeSessionID &&
-        isOwnPanel(props.input.name) &&
-        selected() === c.id &&
-        rows().some((r) => r.id === c.id) &&
-        props.controller.snapshot().scope?.generation === c.generation &&
-        sessionRouteID(router.current()) === c.routeSessionID,
-      navigate: (destination) => router.navigate(destination),
-    })
-      .then((result) => {
+    void settleNavigation(
+      navigateSelected(capture, {
+        canNavigate: (id) => props.controller.canNavigate(id),
+        proofValid: (proof) => props.controller.navigationValid(proof),
+        stillCurrent: (c) =>
+          interactive() &&
+          alive &&
+          leaseSession === c.routeSessionID &&
+          isOwnPanel(props.input.name) &&
+          selected() === c.id &&
+          rows().some((r) => r.id === c.id) &&
+          props.controller.snapshot().scope?.generation === c.generation &&
+          sessionRouteID(router.current()) === c.routeSessionID,
+        navigate: (destination) => router.navigate(destination),
+      }),
+      (result) => {
         if (alive) setNotice(navigationMessage(result))
-      })
-      .finally(() => {
+      },
+      () => {
         navigating = false
-      })
+      },
+    )
   }
 
   const fullscreen = () => props.input.toggleFullscreen()

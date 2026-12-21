@@ -18,6 +18,7 @@ import {
   panelLayout,
   registerPlugin,
   sessionRouteID,
+  settleNavigation,
   summaryLines,
 } from "../src/registration.ts"
 import { cellWidth, formatRow } from "../src/presentation.ts"
@@ -615,6 +616,20 @@ test("navigateSelected: focus loss after verification never navigates", async ()
   })
   assert.equal(result, "stale")
   assert.equal(navigated, 0)
+})
+
+test("settleNavigation consumes callback rejections and always runs final cleanup", async () => {
+  let finalized = false
+  await settleNavigation(
+    Promise.resolve("navigated"),
+    () => {
+      throw new Error("view callback failed")
+    },
+    () => {
+      finalized = true
+    },
+  )
+  assert.equal(finalized, true)
 })
 
 test("panelKeyRun: non-interactive (summary width / unfocused) returns false so the Host keeps the key", () => {

@@ -214,6 +214,15 @@ export async function navigateSelected(capture: NavigationCapture, deps: Navigat
   }
 }
 
+/** Settles panel navigation callbacks without leaking an unexpected UI rejection. */
+export function settleNavigation(
+  pending: Promise<NavigationResult>,
+  onResult: (result: NavigationResult) => void,
+  onFinally: () => void,
+): Promise<void> {
+  return pending.then(onResult).finally(onFinally).catch(() => {})
+}
+
 export function navigationMessage(result: NavigationResult): string | undefined {
   switch (result) {
     case "navigated":

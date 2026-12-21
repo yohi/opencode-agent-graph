@@ -362,6 +362,32 @@ test("revert event immediately hides message projections until a post-event sync
   assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
 })
 
+test("revert during initial membership read blocks messages until a post-event sync", async () => {
+  const port = new FakePort([rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })])
+  const gate = deferred<void>()
+  port.childrenImpl = async (parent) => {
+    if (parent === "R") await gate.promise
+    return { records: port.world.filter((record) => record.parentID === parent) }
+  }
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a1", model: { providerID: "p", modelID: "old" }, createdAt: 110, tools: [] }],
+  })
+  const clock = new FakeClock()
+  const controller = createController(port, clock)
+  controller.acquire("C")
+  await flush()
+  port.emit({ kind: "revert", sessionID: "C", state: "staged", boundaryID: "a1" })
+  gate.resolve()
+  await flush()
+
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+  assert.equal(port.count("sync:C"), 0)
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  assert.equal(port.count("get:C"), 2)
+})
+
 test("TTL 15000ms without a newer success => stale/unknown", async () => {
   const { port, clock, controller } = await started(family(), ["C"])
   port.activeImpl = () => new Promise(() => {})
@@ -482,6 +508,19 @@ test("known delete/change => immediately uncertain (unknown + partial), then re-
   s = controller.snapshot()
   assert.equal(s.completeness, "complete")
   assert.deepEqual(s.nodes.map((n) => n.id), ["R", "C", "G"])
+})
+
+test("non-member structural event with an in-scope parent makes scope uncertain and re-reads", async () => {
+  const { port, clock, controller } = await started()
+  const before = port.count("get:C")
+  port.emit({ kind: "structure", sessionID: "N", parentID: "C", action: "changed" })
+
+  assert.equal(controller.snapshot().completeness, "partial")
+  assert.deepEqual(statuses(controller.snapshot()), { R: "idle", C: "idle", S: "idle", G: "idle" })
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  assert.equal(port.count("get:C"), before + 1)
+  assert.equal(controller.snapshot().completeness, "complete")
 })
 
 test("events for another root never update the display", async () => {

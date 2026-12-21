@@ -711,6 +711,29 @@ test("committed revert accepts appends after the ordered transcript window slide
   assert.equal(port.messages("R").boundaryKnown, true)
 })
 
+test("committed revert accepts append across the known transcript window boundary", async () => {
+  const transcriptIDs = Array.from({ length: 251 }, (_, index) => `a${index}`)
+  let transcript: unknown = transcriptIDs.map((id, index) => rawAssistant(id, index))
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+
+  transcript = transcriptIDs.slice(0, 250).map((id, index) => rawAssistant(id, index))
+  spy.emit({ id: "commit", type: "session.revert.committed", data: { sessionID: "R", to: "a250" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.equal(port.messages("R").boundaryKnown, true)
+
+  transcript = [...transcriptIDs.slice(0, 250), "a251"].map((id, index) => rawAssistant(id, index))
+  assert.equal(port.messages("R").boundaryKnown, true)
+})
+
 test("committed revert accepts a normal append after truncating the transcript to empty", async () => {
   let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
   const spy = readContext({
