@@ -8,7 +8,6 @@ import type {
   SessionMessages,
   SessionRecord,
   Status,
-  ToolObservation,
 } from "./types.ts"
 
 type Provenance = GraphNode["modelProvenance"]
