@@ -1,0 +1,204 @@
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import type { Plugin } from "@opencode/plugin/tui"
+import type { ScrollBoxRenderable } from "@opentui/core"
+import type { Controller } from "./controller.ts"
+import { formatRow } from "./presentation.ts"
+import {
+  PANEL_NAME,
+  captureNavigation,
+  isOwnPanel,
+  navigateSelected,
+  navigationMessage,
+  panelKeysEnabled,
+  panelLayout,
+  sessionRouteID,
+  summaryLines,
+} from "./registration.ts"
+import { flattenTree, moveSelection, resolveSelection } from "./tree.ts"
+import type { GraphSnapshot, SessionId } from "./types.ts"
+
+type Context = Plugin.Context
+type PanelInput = {
+  readonly name: string
+  readonly sessionID: string
+  readonly width: number
+  readonly presentation: "panel" | "fullscreen"
+  readonly focused: boolean
+  readonly focus: () => void
+  readonly close: () => void
+  readonly toggleFullscreen: () => void
+}
+
+const rowID = (index: number) => `${PANEL_NAME}.row.${index}`
+
+/**
+ * Native `session.panel` content. Rendered only for our own panel name (guarded by the slot
+ * registration). Layout, focus, close, Escape and fullscreen belong to the host; this view only
+ * binds Up/Down/Enter/f in a keymap layer limited to its own focused scrollbox while the host
+ * reports the panel as focused. Navigation is human-triggered and read-verified.
+ */
+export function AgentGraphPanel(props: {
+  readonly input: PanelInput
+  readonly controller: Controller
+  readonly context: Context
+  readonly ascii: boolean
+}) {
+  let alive = true
+  onCleanup(() => {
+    alive = false
+  })
+
+  const [snapshot, setSnapshot] = createSignal<GraphSnapshot>(props.controller.snapshot())
+  onCleanup(props.controller.subscribe((next) => setSnapshot(() => next)))
+
+  // Lease follows the panel's session; released on change and unmount.
+  let leaseSession: SessionId | undefined
+  createEffect(
+    on(
+      () => props.input.sessionID,
+      (sessionID) => {
+        if (typeof sessionID !== "string" || sessionID.length === 0) return
+        const release = props.controller.acquire(sessionID)
+        leaseSession = sessionID
+        onCleanup(() => {
+          leaseSession = undefined
+          release()
+        })
+      },
+    ),
+  )
+
+  const rows = createMemo(() => flattenTree(snapshot()))
+  const layout = createMemo(() => panelLayout(props.input.width))
+  const [selected, setSelected] = createSignal<SessionId | undefined>()
+  const [notice, setNotice] = createSignal<string | undefined>()
+  const [target, setTarget] = createSignal<ScrollBoxRenderable | undefined>()
+  let navigating = false
+
+  // Keep the selection by ID; fall back to the first row if it vanished (never navigates by itself).
+  createEffect(() => {
+    const next = resolveSelection(rows(), selected())
+    if (next !== selected()) setSelected(next)
+  })
+  createEffect(
+    on(selected, (id) => {
+      if (id !== undefined) props.controller.observe(id)
+    }),
+  )
+  createEffect(
+    on([selected, rows, target], ([id, list, box]) => {
+      if (id === undefined || box === undefined) return
+      const index = list.findIndex((r) => r.id === id)
+      if (index < 0) return
+      try {
+        box.scrollChildIntoView(rowID(index))
+      } catch {
+        // Scrolling is cosmetic.
+      }
+    }),
+  )
+
+  const keysEnabled = () => {
+    const box = target()
+    return alive && box !== undefined && panelKeysEnabled(props.input, box.focused)
+  }
+  const interactive = () => keysEnabled() && layout().mode !== "summary"
+
+  const move = (delta: -1 | 1) => {
+    if (!interactive()) return
+    const next = moveSelection(rows(), selected(), delta)
+    if (next !== undefined) setSelected(next)
+  }
+
+  const enter = () => {
+    if (!interactive() || navigating) return
+    const router = props.context.ui.router
+    const capture = captureNavigation(rows(), selected(), props.controller.snapshot(), router.current())
+    if (capture === undefined) return
+    navigating = true
+    setNotice(undefined)
+    void navigateSelected(capture, {
+      canNavigate: (id) => props.controller.canNavigate(id),
+      stillCurrent: (c) =>
+        alive &&
+        leaseSession === c.routeSessionID &&
+        isOwnPanel(props.input.name) &&
+        selected() === c.id &&
+        rows().some((r) => r.id === c.id) &&
+        props.controller.snapshot().scope?.generation === c.generation &&
+        sessionRouteID(router.current()) === c.routeSessionID,
+      navigate: (destination) => router.navigate(destination),
+    }).then((result) => {
+      navigating = false
+      if (alive) setNotice(navigationMessage(result))
+    })
+  }
+
+  const fullscreen = () => {
+    if (!keysEnabled()) return
+    props.input.toggleFullscreen()
+  }
+
+  // Removed by the host when this component is disposed (layer returns void, not a disposer).
+  props.context.keymap.layer(() => ({
+    enabled: keysEnabled,
+    target: () => target(),
+    commands: [
+      { title: "Agent Graph: previous", group: "Agent Graph", bind: "up", run: () => move(-1) },
+      { title: "Agent Graph: next", group: "Agent Graph", bind: "down", run: () => move(1) },
+      { title: "Agent Graph: open session", group: "Agent Graph", bind: "return", run: enter },
+      { title: "Agent Graph: toggle fullscreen", group: "Agent Graph", bind: "f", run: fullscreen },
+    ],
+  }))
+
+  const theme = () => props.context.theme
+  const sep = props.ascii ? " | " : " \u00b7 "
+  const hint = props.ascii ? "Up/Down select | Enter session | f full" : `\u2191\u2193 select${sep}Enter session${sep}f full`
+
+  return (
+    <scrollbox ref={setTarget} focused={props.input.focused} flexGrow={1} scrollY stickyScroll={false}>
+      <text fg={theme().text.base} wrapMode="none" truncate>
+        {layout().mode === "summary" ? "Agent Graph" : "Agent Graph / Session Tree"}
+      </text>
+      <For each={summaryLines(snapshot(), props.ascii)}>
+        {(line) => (
+          <text fg={theme().text.muted} wrapMode="none" truncate>
+            {line}
+          </text>
+        )}
+      </For>
+      <Show when={layout().mode !== "summary"}>
+        <For each={rows()}>
+          {(row, index) => {
+            const isSelected = () => row.id === selected()
+            const text = () => formatRow(row, Math.max(0, layout().contentWidth - 2), props.ascii)
+            return (
+              <box
+                id={rowID(index())}
+                flexDirection="column"
+                backgroundColor={isSelected() ? theme().background.selection : undefined}
+              >
+                <text fg={theme().text.base} wrapMode="none" truncate>
+                  {`${isSelected() ? ">" : " "} ${text().primary}`}
+                </text>
+                <Show when={text().detail}>
+                  <text fg={theme().text.muted} wrapMode="none" truncate>
+                    {`  ${text().detail ?? ""}`}
+                  </text>
+                </Show>
+              </box>
+            )
+          }}
+        </For>
+        <Show when={notice()}>
+          <text fg={theme().text.feedback.warning.base} wrapMode="none" truncate>
+            {notice() ?? ""}
+          </text>
+        </Show>
+        <text fg={theme().text.faint} wrapMode="none" truncate>
+          {hint}
+        </text>
+      </Show>
+    </scrollbox>
+  )
+}
