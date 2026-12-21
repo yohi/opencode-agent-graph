@@ -113,3 +113,42 @@ test("canHandlePanelKey only when all true", () => {
     assert.equal(canHandlePanelKey(a, b, c, d), i === 15)
   }
 })
+
+test("sanitizeLabel strips line separators, zero-width/format chars, tags", () => {
+  assert.equal(sanitizeLabel("a\u2028b\u2029c"), "abc")
+  assert.equal(sanitizeLabel("a\u200bb\u200cc\u200dd\u2060e\ufefff\u206ag\u206fh"), "abcdefgh")
+  assert.equal(sanitizeLabel("a\u{e0001}\u{e0041}\u{e007f}b"), "ab")
+})
+
+test("provenance tag survives long model IDs at every detail width", () => {
+  const m = { providerID: "prov", modelID: "very-long-model-identifier-".repeat(6) }
+  const cases: [Partial<GraphNode>, string][] = [
+    [{ observedModel: m, modelProvenance: "current-observed" }, "current"],
+    [{ observedModel: m, modelProvenance: "last-observed" }, "last"],
+    [{ selectedModel: m, modelProvenance: "selected" }, "selected"],
+    [{ modelProvenance: "unknown" }, "unknown"],
+  ]
+  for (const [extra, tag] of cases) {
+    for (let w = 40; w <= 150; w++) {
+      for (const ascii of [false, true]) {
+        const d = formatRow(mk({ ...extra, elapsedMs: 9000 }), w, ascii).detail ?? ""
+        assert.ok(d.includes(tag), `${tag} missing at ${w}: ${d}`)
+        assert.ok(cellWidth(d) <= w)
+      }
+    }
+  }
+})
+
+test("ascii connectors have equal width per level", () => {
+  const w = (r: TreeRow) => formatRow(r, 100, true).primary.indexOf("build")
+  assert.equal(w(mk({}, 1, false, [false])), w(mk({}, 1, true, [false])))
+  const deepVert = w(mk({}, 3, true, [false, true, true]))
+  const deepBlank = w(mk({}, 3, true, [false, false, false]))
+  assert.equal(deepVert, deepBlank)
+  assert.equal(w(mk({}, 2, true, [false, true])) - w(mk({}, 1, true, [false])), 4)
+})
+
+test("empty-after-sanitize agent falls back to placeholder", () => {
+  assert.ok(formatRow(mk({ agent: "\x1b[31m\u202e" }), 60, false).primary.includes("agent"))
+  assert.ok(formatRow(mk({ agent: "" }), 30, true).primary.includes("agent"))
+})

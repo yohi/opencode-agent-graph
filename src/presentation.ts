@@ -4,7 +4,8 @@ import type { GraphNode, TreeRow } from "./types.ts"
 const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[@-Z\\-_]|[ -/]+[0-~])/g
 // C0, DEL, C1, Bidi controls (LRM/RLM, embeddings, isolates, ALM)
 // eslint-disable-next-line no-control-regex
-const CONTROLS = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+const CONTROLS =
+  /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u206f\ufeff\u{e0000}-\u{e007f}]/gu
 
 export function sanitizeLabel(value: string): string {
   return value.replace(ANSI, "").replace(CONTROLS, "")
@@ -67,9 +68,10 @@ function label(value: string, ascii: boolean): string {
 
 function prefix(row: TreeRow, ascii: boolean): string {
   if (row.depth === 0) return ""
-  const vert = ascii ? "|  " : "\u2502  "
+  const vert = ascii ? "|   " : "\u2502  "
+  const blank = ascii ? "    " : "   "
   let out = ""
-  for (let i = 1; i < row.depth; i++) out += row.ancestorContinues[i] ? vert : "   "
+  for (let i = 1; i < row.depth; i++) out += row.ancestorContinues[i] ? vert : blank
   const tee = ascii ? "+--" : "\u251c\u2500 "
   const elbow = ascii ? "`--" : "\u2514\u2500 "
   return out + (row.isLast ? elbow : tee) + (ascii ? " " : "")
@@ -101,13 +103,14 @@ function modelText(node: GraphNode, ascii: boolean): string {
       : node.modelProvenance === "last-observed"
         ? "last"
         : node.modelProvenance
-  if (ref === undefined) return `model ? (${tag})`
-  return `${label(ref.providerID, ascii)}/${label(ref.modelID, ascii)} (${tag})`
+  // Provenance tag goes first so right-side truncation can never drop it.
+  if (ref === undefined) return `[${tag}] model ?`
+  return `[${tag}] ${label(ref.providerID, ascii)}/${label(ref.modelID, ascii)}`
 }
 
 export function formatRow(row: TreeRow, width: number, ascii: boolean): { primary: string; detail?: string } {
   const node = row.node
-  const agent = label(node.agent ?? "agent", ascii)
+  const agent = label(node.agent ?? "", ascii) || "agent"
   const head = prefix(row, ascii) + agent
   if (width < 24) return { primary: truncate(head, width, ascii) }
   const primary = truncate(`${head} ${statusText(node)}`, width, ascii)
