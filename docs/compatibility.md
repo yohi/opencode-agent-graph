@@ -121,13 +121,15 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 ### 7.1 事前条件
 
 - 隔離した config / data / workspace（例: `$HOME/tmp/oc-accept/{config,data,work}`）を新規に用意し、既存の本番環境を使わない。
-- OpenCode 2.5.1 の実行ファイルを使い、版数を `--version` 相当で記録する。
-- Host と接続先サーバーを個別に識別できる証拠を保存する。実行ファイルのパスと入手元
-  （配布物・パッケージ等）、実際に使った起動コマンドと隔離 config / data の指定、
-  接続先サーバーの種類と識別子（ローカル / リモート、URL または instance ID）を記録する。
-  URL に認証情報が含まれる場合は秘密部分を除き、資格情報や token は記録しない。
-  Host またはサーバーの識別に必要な証拠を取得できない場合、AC-01 runtime は PASS にせず
-  **BLOCKED** とする。
+- OpenCode **2.5.1 TypeScript TUI** の実行ファイルを使い、版数を `--version` 相当で記録する。
+  版数だけでは Rust TUI など別の carrier と区別できないため、実行ファイルの実体・入手元
+  （配布物・パッケージ等）・起動経路を照合できる証拠も保存する。
+- Host が起動・利用する接続先が **同じ版数のローカル OpenCode 2.5.1 サーバー**であることを、
+  Host とは別に確認する。実際に使った起動コマンドと隔離 config / data の指定、サーバーの
+  種類・版数・識別子、および接続先の根拠を記録する。URL に認証情報が含まれる場合は秘密部分を除き、
+  資格情報や token は記録しない。
+- TypeScript TUI の実行ファイル、または同一版ローカルサーバーとの接続を識別する証拠が
+  取得できない場合、AC-01 runtime は PASS にせず **BLOCKED** とする。
 - モデルは承認済みの無料またはローカルのものに限定し、非機密データのみ、予算上限を決める。
 - Plugin は隔離 config にのみローカル checkout として指定する。
 

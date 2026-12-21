@@ -661,6 +661,31 @@ test("committed revert exposes verified normal appends but rejects a returning o
   assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a4"])
 })
 
+test("committed revert accepts an append before the first post-commit observation", async () => {
+  let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a4", 400)]
+  spy.emit({ id: "commit", type: "session.revert.committed", data: { sessionID: "R", to: "a2" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a4"])
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  assert.deepEqual(port.messages("R"), { assistants: [], boundaryKnown: false })
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a4", 400), rawAssistant("a5", 500)]
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a4", "a5"])
+})
+
 test("committed revert records verified transcripts for a later commit", async () => {
   let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
   const spy = readContext({

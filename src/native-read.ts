@@ -216,6 +216,19 @@ function matchesCommittedBoundary(items: unknown, boundary: CommittedBoundary): 
   return boundary.first ? transcript.ids.length === 0 : transcript.ids.at(-1) === boundary.previousID
 }
 
+function matchesCommittedAppend(
+  transcript: OrderedTranscript,
+  baseline: OrderedTranscript | undefined,
+  boundary: CommittedBoundary,
+): boolean {
+  if (!baseline?.beginningKnown || !transcript.beginningKnown || boundary.first) return false
+  const boundaryIndex = baseline.ids.indexOf(boundary.messageID)
+  if (boundaryIndex <= 0) return false
+  const prefix = baseline.ids.slice(0, boundaryIndex)
+  if (transcript.ids.length <= prefix.length || !prefix.every((id, index) => transcript.ids[index] === id)) return false
+  return baseline.ids.slice(boundaryIndex).every((id) => !transcript.ids.includes(id))
+}
+
 function matchesTranscriptCheckpoint(previous: OrderedTranscript, next: OrderedTranscript): boolean {
   if (
     previous.beginningKnown === next.beginningKnown &&
@@ -339,7 +352,7 @@ export function createReadPort(context: Context): ReadPort {
   const observedTranscripts = new Map<SessionId, OrderedTranscript>()
   const committedBoundaries = new Map<
     SessionId,
-    { boundary: CommittedBoundary | undefined; revision: number; checkpoint?: OrderedTranscript }
+    { boundary: CommittedBoundary | undefined; baseline?: OrderedTranscript; revision: number; checkpoint?: OrderedTranscript }
   >()
   let eventRevision = 0
   const revision = (id: SessionId) => boundaryRevision.get(id)?.revision ?? 0
@@ -406,7 +419,12 @@ export function createReadPort(context: Context): ReadPort {
           const transcript = transcriptIDs(items)
           if (!transcript) return UNKNOWN_MESSAGES
           if (committed.checkpoint === undefined) {
-            if (!matchesCommittedBoundary(items, committed.boundary)) return UNKNOWN_MESSAGES
+            if (
+              !matchesCommittedBoundary(items, committed.boundary) &&
+              !matchesCommittedAppend(transcript, committed.baseline, committed.boundary)
+            ) {
+              return UNKNOWN_MESSAGES
+            }
             committed.checkpoint = transcript
             rememberTranscript(id, transcript)
           } else {
@@ -439,9 +457,10 @@ export function createReadPort(context: Context): ReadPort {
           observedTranscripts.delete(event.sessionID)
         }
         if (event.kind === "revert") {
+          const baseline = event.state === "committed" ? observedTranscripts.get(event.sessionID) : undefined
           const committed =
             event.state === "committed" && event.boundaryID !== undefined
-              ? committedBoundary(observedTranscripts.get(event.sessionID), event.boundaryID)
+              ? committedBoundary(baseline, event.boundaryID)
               : undefined
           committedBoundaries.delete(event.sessionID)
           eventRevision++
@@ -451,7 +470,11 @@ export function createReadPort(context: Context): ReadPort {
             committedEvidenceLost: event.state === "committed" ? false : (previous?.committedEvidenceLost ?? false),
           })
           if (event.state === "committed") {
-            committedBoundaries.set(event.sessionID, { boundary: committed, revision: revision(event.sessionID) })
+            committedBoundaries.set(event.sessionID, {
+              boundary: committed,
+              baseline,
+              revision: revision(event.sessionID),
+            })
             observedTranscripts.delete(event.sessionID)
             if (committedBoundaries.size > BOUNDARY_MEMO_LIMIT) {
               const oldest = committedBoundaries.keys().next().value
