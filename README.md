@@ -75,7 +75,7 @@ Panel の幅（Host が渡す列数）が 40 列未満ではモデル等の詳�
 - プロンプト、Reasoning/Text、Tool の入出力、タイトル、description、パスは表示・保存しません。
 - 取得上限: 250 nodes、深さ 16、1 ページ 50 件、1 回の構造取得あたり最大 300 リクエスト。
   上限に達した場合は `Snapshot: partial` と表示します。
-- Sidebar と Panel が両方とも非表示の間は取得を停止します。
+- Sidebar と Panel が両方とも非表示の間は取得を停止します（Host が非表示時に unmount する前提。実機未確認）。
 
 ## 開発
 

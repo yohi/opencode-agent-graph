@@ -14,22 +14,21 @@
 | 型定義 | `@opencode/plugin` / `@opencode/client` / `@opencode/theme` 2.5.1 |
 | UI 基盤 | OpenTUI 0.9.13（`@opentui/core`, `@opentui/solid`） |
 | solid-js | 1.9.17 |
-| 本リポジトリ | `@yohi/opencode-agent-graph` 0.1.0、branch `feature/native-panel-mvp`、HEAD `63cc53c`（本書の追加前） |
+| 本リポジトリ | `@yohi/opencode-agent-graph` 0.1.0、branch `feature/native-panel-mvp`、HEAD `6b9f9d7`（final-review 修正後、本書の更新前） |
 | 実機 Host の起動 | なし（未承認） |
 
 ## 2. 実行したコマンドと結果
 
 | コマンド | 結果 |
 |---|---|
-| `npm test` | tests 143 / pass 143 / fail 0 / skipped 0 |
+| `npm test` | tests 147 / pass 147 / fail 0 / skipped 0 |
 | `npm run typecheck` | `tsc --noEmit` がエラー無しで終了 |
-| `npm pack --dry-run --ignore-scripts` | total files 14、package size 25.2 kB、unpacked 82.0 kB |
+| `npm pack --dry-run --ignore-scripts` | total files 15、package size 30.0 kB、unpacked 94.5 kB |
 
-`npm pack` の同梱物は `LICENSE`、`README.md`、`package.json`、`src/` 配下 11 ファイル
+`npm pack` の同梱物は `LICENSE`、`README.md`、`package.json`、`docs/compatibility.md`、`src/` 配下 11 ファイル
 （activity.ts, controller.ts, native-read.ts, panel.tsx, presentation.ts,
 registration.ts, scope.ts, sidebar.tsx, tree.ts, tui.tsx, types.ts）です。
-`package.json` の `files` に列挙した `docs/compatibility.md` は、本書の追加後の
-再実行で同梱されることを確認します（section 5）。
+`package.json` の `files` に列挙した `docs/compatibility.md` が同梱されることを確認しています（section 5）。
 `docs/superpowers/` と `.superpowers/` は同梱されません。
 
 ## 3. 静的 read-only allowlist 検査
@@ -47,6 +46,12 @@ grep -nE "context\.(client|data|ui|keymap|app)[.a-zA-Z]*" src/*.ts src/*.tsx
 | SDK 読み取り | `client.session.get` / `client.session.list` / `client.session.active`（`src/native-read.ts`） |
 | Data 同期・読み取り | `data.session.message.list` / `data.session.message.sync`、`data.job.list`（experimental）、`data.listen`（イベント購読） |
 | UI 登録 | `ui.router.navigate`、`ui.slot`（Sidebar / Panel）、`ui.toast.show`、`keymap.layer`、`app.version` 参照 |
+| UI 読み取り・Panel 制御 | `ui.panel.open` / `ui.panel.close` / `ui.panel.current`（`src/registration.ts`、自 Panel のみ）、`ui.router.current`（`src/registration.ts`、`src/panel.tsx` の遷移前再確認） |
+| Host 提供の入力・テーマ | `PanelInput.toggleFullscreen`（`src/panel.tsx`、`f` キー）、`context.theme`（`src/panel.tsx`、`src/sidebar.tsx`、読み取りのみ） |
+
+注: 上記 grep は `const ui = context.ui` や `props.context.ui.router` を変数経由で使う呼び出し
+（例: `ui.panel.open`、`router.current()`）を検出できません。この表の「UI 読み取り・Panel 制御」と
+「Host 提供の入力・テーマ」の行は、ソースを読んで確認した結果です。
 
 ### 3.2 禁止要素の不在
 
@@ -95,7 +100,7 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 追加後に `npm pack --dry-run --ignore-scripts` を再実行し、`docs/compatibility.md` が
 同梱されることを確認しました（結果は下記）。
 
-`npm pack --dry-run --ignore-scripts`: total files 15（+ `docs/compatibility.md` 9.8 kB）。
+`npm pack --dry-run --ignore-scripts`: total files 15（`docs/compatibility.md` 約 10.8 kB を含む。本書の更新により値は僅かに変わり得る）。
 
 ## 6. 残余リスクと実機でのみ確認できる項目
 
@@ -104,8 +109,8 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 | default export の load | `./tui` の default export を Host が期待どおり読み込むか |
 | bind 文字列 | `up` / `down` / `return` / `f` が Host の keymap で意図どおり解釈されるか |
 | scrollbox のフォーカス | Panel の scrollbox フォーカスと Host 組み込みの矢印キー処理の競合 |
-| Sidebar の unmount | Sidebar が非表示のとき slot が unmount され、購読が解放されるか |
-| `model.selected` / `agent.selected` の頻度 | イベント頻度と、揺れ（flapping）が「changed」へ写像される挙動 |
+| Sidebar の unmount | Sidebar が非表示のとき slot が unmount され、購読が解放されるか（README の「非表示の間は取得を停止」はこの前提に依存。実機未確認） |
+| `model.selected` / `agent.selected` の頻度 | イベント頻度。これらと `revert.*` は `attributes` に写像され、debounce 再取得のみで unknown / partial にはしない |
 | Host の message cache と listener の順序 | listener 実行時点で cache が更新済みか |
 | `session.list` の挙動 | archived / default の扱いがサーバ側でどうなるか |
 | 選択の表示 | 選択行が色のみで示されるため、色覚・低コントラスト端末での判別性 |
