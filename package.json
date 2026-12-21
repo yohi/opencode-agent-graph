@@ -1,9 +1,16 @@
 {
   "name": "@yohi/opencode-agent-graph",
   "version": "0.1.1",
-  "private": true,
+  "private": false,
   "description": "Read-only Session Graph panel for OpenCode 2.5.1",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yohi/opencode-agent-graph.git"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "type": "module",
   "exports": {
     "./tui": "./src/tui.tsx"
@@ -17,6 +24,10 @@
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "2.5.1",
+    "solid-js": "1.9.17"
   },
   "devDependencies": {
     "@opencode/client": "2.5.1",

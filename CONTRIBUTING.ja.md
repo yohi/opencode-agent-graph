@@ -25,7 +25,8 @@ npm run typecheck
 npm pack --dry-run --ignore-scripts
 ```
 
-package dry run は package の内容を調べるだけで、公開はしません。この package は private です。
+package dry run は package の内容を調べるだけで、公開はしません。
+GitHub Packages 上の package は private で、取得には認証が必要です。
 
 Markdown を変更した場合は、見出し、相対 link、言語間の整合、適用される
 `markdownlint-cli2` ルールを確認してください。GitHub Actions workflow を変更した場合は、
@@ -53,8 +54,10 @@ GitHub が Release Please PR の workflow 実行承認を求める場合は、wr
 承認するまで check は実行されません。pending、skipped、未実行の check は pass とみなしません。
 
 root manifest の初期 version は `0.1.0` です。初期設定の境界より前の履歴は、最初の release
-note に含めません。この workflow は private npm package を公開せず、release asset も追加しません。
-統合確認のために workflow を実行しないでください。この変更では Release を作りません。
+note に含めません。新しい GitHub Release の作成時に、対応する version を
+GitHub Packages に private で公開します。
+既存 Release は再公開しません。統合確認のために workflow を実行しないでください。
+この変更では Release を作りません。release asset は追加しません。
 
 ## 文書の正本
 
