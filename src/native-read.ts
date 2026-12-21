@@ -1,7 +1,17 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import { ReadError, markPartialPage } from "./scope.ts"
 import { LIMITS } from "./types.ts"
-import type { ModelRef, Outcome, ReadPort, SessionId, SessionRecord } from "./types.ts"
+import type {
+  AssistantObservation,
+  ModelRef,
+  Outcome,
+  ReadEvent,
+  ReadPort,
+  SessionId,
+  SessionMessages,
+  SessionRecord,
+  ToolObservation,
+} from "./types.ts"
 
 type Context = Plugin.Context
 
@@ -112,6 +122,220 @@ export function createScopePort(context: Context): Pick<ReadPort, "get" | "child
           : { parentID: parent, limit: LIMITS.page, cursor }
       const raw: unknown = await context.client.session.list(input, { signal })
       return projectPage(raw)
+    },
+  }
+}
+
+const TOOL_STATES: readonly unknown[] = ["streaming", "running", "completed", "error"] satisfies ToolObservation["state"][]
+const JOB_STATES: readonly unknown[] = ["running", "completed", "error", "cancelled"]
+/** Bound for the adapter's revert-boundary memo (IDs only); oldest entries are dropped first. */
+const BOUNDARY_MEMO_LIMIT = LIMITS.nodes * 4
+
+function projectTool(part: Obj): ToolObservation | typeof BAD {
+  const { id, name, state, time } = part
+  if (!isId(id) || !isId(name) || !isObj(state) || !TOOL_STATES.includes(state.status)) return BAD
+  if (!isObj(time) || !isTime(time.created)) return BAD
+  const completedAt = optional(time.completed, (v) => (isTime(v) ? v : BAD))
+  if (completedAt === BAD) return BAD
+  const tool: ToolObservation = { id, name, state: state.status as ToolObservation["state"], createdAt: time.created }
+  if (completedAt !== undefined) tool.completedAt = completedAt
+  return tool
+}
+
+/**
+ * Projects a public assistant message: only id, model, agent, times and tool
+ * name/id/state/time. Text, reasoning, tool input/output/metadata are never read.
+ */
+function projectAssistant(item: Obj): AssistantObservation | typeof BAD {
+  const { id, model, time, content } = item
+  if (!isId(id) || !isObj(model) || !isId(model.id) || !isId(model.providerID)) return BAD
+  if (!isObj(time) || !isTime(time.created) || !Array.isArray(content)) return BAD
+  const completedAt = optional(time.completed, (v) => (isTime(v) ? v : BAD))
+  const agent = optional(item.agent, (v) => (isId(v) ? v : BAD))
+  if (completedAt === BAD || agent === BAD) return BAD
+  const tools: ToolObservation[] = []
+  for (const part of content) {
+    if (!isObj(part) || typeof part.type !== "string") return BAD
+    if (part.type !== "tool") continue
+    const tool = projectTool(part)
+    if (tool === BAD) return BAD
+    tools.push(tool)
+  }
+  const assistant: AssistantObservation = {
+    messageID: id,
+    model: { providerID: model.providerID, modelID: model.id },
+    createdAt: time.created,
+    tools,
+  }
+  if (agent !== undefined) assistant.agent = agent
+  if (completedAt !== undefined) assistant.completedAt = completedAt
+  return assistant
+}
+
+const UNKNOWN_MESSAGES: SessionMessages = { assistants: [], boundaryKnown: false }
+
+/**
+ * Projects the message cache before the revert boundary. `revert` is null when the
+ * session is known to have no revert, a message ID when it has one.
+ */
+function projectMessages(items: unknown, revert: string | null): SessionMessages {
+  if (!Array.isArray(items)) return UNKNOWN_MESSAGES
+  let end = items.length
+  if (revert !== null) {
+    end = items.findIndex((item) => isObj(item) && item.id === revert)
+    if (end < 0) return UNKNOWN_MESSAGES
+  }
+  const assistants: AssistantObservation[] = []
+  for (const item of items.slice(0, end)) {
+    if (!isObj(item) || !isId(item.id)) return UNKNOWN_MESSAGES
+    if (item.type !== "assistant") continue
+    const assistant = projectAssistant(item)
+    if (assistant === BAD) return UNKNOWN_MESSAGES
+    assistants.push(assistant)
+  }
+  return { assistants, boundaryKnown: true }
+}
+
+const STRUCTURE_CHANGED = new Set([
+  "session.moved",
+  "session.archived",
+  "session.unarchived",
+  "session.agent.selected",
+  "session.model.selected",
+  "session.revert.staged",
+  "session.revert.cleared",
+  "session.revert.committed",
+])
+const REVERT_EVENTS = new Set(["session.revert.staged", "session.revert.cleared", "session.revert.committed"])
+const OBSERVATION = new Set([
+  "session.step.started",
+  "session.step.ended",
+  "session.step.failed",
+  "session.tool.input.started",
+  "session.tool.input.ended",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+])
+const TERMINAL: Record<string, "succeeded" | "failed"> = {
+  "session.execution.succeeded": "succeeded",
+  "session.execution.failed": "failed",
+}
+const INTERRUPT_REASONS: readonly unknown[] = ["user", "shutdown", "superseded", "inactivity"]
+
+/**
+ * Strictly maps a public event envelope to a ReadEvent. Only type, data.sessionID,
+ * data.parentID, data.reason and the envelope time are read. Unknown types and
+ * malformed envelopes yield undefined (ignored).
+ */
+export function projectEvent(details: unknown): ReadEvent | undefined {
+  if (!isObj(details) || typeof details.type !== "string" || !isObj(details.data)) return undefined
+  const { type, data } = details
+  if (type === "server.connected") return { kind: "connected" }
+  if (!type.startsWith("session.") || !isId(data.sessionID)) return undefined
+  const sessionID = data.sessionID
+  if (type === "session.created") {
+    const parentID = optional(data.parentID, (v) => (isId(v) ? v : BAD))
+    if (parentID === BAD) return undefined
+    return parentID === undefined
+      ? { kind: "structure", sessionID, action: "created" }
+      : { kind: "structure", sessionID, parentID, action: "created" }
+  }
+  if (type === "session.deleted") return { kind: "structure", sessionID, action: "deleted" }
+  if (STRUCTURE_CHANGED.has(type)) return { kind: "structure", sessionID, action: "changed" }
+  if (OBSERVATION.has(type)) return { kind: "observation", sessionID }
+  let state: "started" | "succeeded" | "failed" | "interrupted" | "shutdown"
+  if (type === "session.execution.started") state = "started"
+  else if (TERMINAL[type]) state = TERMINAL[type]
+  else if (type === "session.execution.interrupted") {
+    if (!INTERRUPT_REASONS.includes(data.reason)) return undefined
+    state = data.reason === "shutdown" ? "shutdown" : "interrupted"
+  } else return undefined
+  const at = optional(details.created, (v) => (isTime(v) ? v : BAD))
+  if (at === BAD) return undefined
+  return at === undefined ? { kind: "execution", sessionID, state } : { kind: "execution", sessionID, state, at }
+}
+
+/**
+ * Full read adapter over the public TUI context. Uses only client.session.get/list/active,
+ * data.session.message.list/sync, data.job.list (experimental) and data.listen.
+ * No write, prompt or navigation API is touched; no raw payload is retained.
+ */
+export function createReadPort(context: Context): ReadPort {
+  const scope = createScopePort(context)
+  /** Revert boundary per session learned from projected records: null = no revert. */
+  const boundaries = new Map<SessionId, string | null>()
+  const remember = (record: SessionRecord) => {
+    boundaries.delete(record.id)
+    boundaries.set(record.id, record.revertMessageID ?? null)
+    if (boundaries.size > BOUNDARY_MEMO_LIMIT) {
+      const oldest = boundaries.keys().next().value
+      if (oldest !== undefined) boundaries.delete(oldest)
+    }
+  }
+  return {
+    async get(id, signal) {
+      const record = await scope.get(id, signal)
+      remember(record)
+      return record
+    },
+    async children(parent, cursor, signal) {
+      const page = await scope.children(parent, cursor, signal)
+      for (const record of page.records) remember(record)
+      return page
+    },
+    async active(signal) {
+      const raw: unknown = await context.client.session.active({ signal })
+      if (!isObj(raw)) throw new ReadError("INCONSISTENT")
+      const ids = new Set<SessionId>()
+      for (const [id, value] of Object.entries(raw)) {
+        if (!isId(id) || !isObj(value) || value.type !== "running") throw new ReadError("INCONSISTENT")
+        ids.add(id)
+      }
+      return ids
+    },
+    messages(id) {
+      const revert = boundaries.get(id)
+      if (revert === undefined) return UNKNOWN_MESSAGES
+      try {
+        return projectMessages(context.data.session.message.list(id), revert)
+      } catch {
+        return UNKNOWN_MESSAGES
+      }
+    },
+    async syncMessages(id) {
+      await context.data.session.message.sync(id)
+    },
+    runningJobOwners(root) {
+      try {
+        const job: unknown = context.data.job
+        if (!isObj(job) || typeof job.list !== "function") return undefined
+        const jobs: unknown = (job.list as (id: string) => unknown)(root)
+        if (!Array.isArray(jobs)) return undefined
+        const owners: SessionId[] = []
+        for (const item of jobs) {
+          if (!isObj(item) || !isId(item.sessionID) || !JOB_STATES.includes(item.status)) return undefined
+          if (item.status === "running" && !owners.includes(item.sessionID)) owners.push(item.sessionID)
+        }
+        return owners
+      } catch {
+        return undefined
+      }
+    },
+    subscribe(listener) {
+      return context.data.listen(({ details }) => {
+        const event = projectEvent(details)
+        if (!event) return
+        // A revert change or deletion makes the remembered boundary unconfirmed until re-read.
+        if (event.kind === "structure" && (event.action === "deleted" || REVERT_EVENTS.has(details.type))) {
+          boundaries.delete(event.sessionID)
+        }
+        try {
+          listener(event)
+        } catch {
+          // A consumer failure must not break the host event loop.
+        }
+      })
     },
   }
 }
