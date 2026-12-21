@@ -1,63 +1,68 @@
 # OpenCode Native Agent Graph MVP Implementation Plan
 
-> **For agentic workers:** 実装承認後に限り superpowers:executing-plans を用いて Task を順に実行する。チェックボックスは進捗記録用。独立レビュー・Subagent の自動起動は要求しない。
+> **For agentic workers:** Only after explicit implementation approval, use superpowers:executing-plans to execute the tasks in order. Checkboxes track progress; no automatic subagents or independent review.
 
-**Goal:** OpenCode 2.5.1 の会話画面に、Herdr 非依存の読み取り専用 Session Graph を表示する。
+**Goal:** Display a read-only Session Graph in the OpenCode conversation, independent of Herdr, using the adopted Native Panel approach.
 
-**Architecture:** additive Sidebar Slot と Native Panel。公開 Client/Data API を Adapter 経由で Scoped Controller に集約し、純粋関数で Tree と状態を射影する。
+**Architecture:** additive Sidebar Slot and Native Panel; public Client/Data adapter, shared scoped Controller, pure projection/layout.
 
-**Tech Stack:** TypeScript/TSX, SolidJS, OpenTUI, @opencode/plugin/tui, @opencode/client, Node.js 24（開発テスト）, npm, TypeScript compiler。
+**Tech Stack:** TypeScript/TSX, SolidJS, OpenTUI, @opencode/plugin/tui, @opencode/client, Node.js 24 (development tests), npm, TypeScript compiler.
 
-**Spec:** `docs/superpowers/specs/2026-12-21-opencode-agent-graph-mvp-design.md`
+**Normative Spec:** [2026-12-21-opencode-agent-graph-mvp-design.md](../specs/2026-12-21-opencode-agent-graph-mvp-design.md). This English plan is an execution guide deriving all normative constraints and AC from that specification, not an independent source of truth. If a contradiction is found, stop the affected task and obtain Owner clarification; do not weaken the specification.
 
 **Plan path:** `docs/superpowers/plans/2026-12-21-opencode-agent-graph-mvp.md`
 
-**Repository:** yohi/opencode-agent-graph / 策定時 master `84f0887737efc8f79b32d164ca7fd121902b26d4` (Initial commit; LICENSE のみ)
+**Repository:** yohi/opencode-agent-graph. Original master `84f0887737efc8f79b32d164ca7fd121902b26d4` (initial commit, LICENSE only). Remediation baseline `feature/native-panel-mvp`, `804d7e6bf24764ebcdea34dae7a98bab9ee8a1af`; original plan blob `6964b04406144a06160163643556dccf25e556e5`.
 
-**Host identity:** v2.5.1 / `d98c6c183c72d0f9aa66108721b2a27c04936df2`
+**Host:** TypeScript/Solid/OpenTUI TUI 2.5.1 with local same-version server, upstream `d98c6c183c72d0f9aa66108721b2a27c04936df2`; no Rust/remote/other version target.
 
-**状態:** NOT_STARTED / HUMAN_OWNER_IMPLEMENTATION_DECISION
+**Status:** DOCUMENT_REMEDIATED / IMPLEMENTATION_NOT_APPROVED / ALL_TASKS_NOT_STARTED / HUMAN_OWNER_IMPLEMENTATION_DECISION.
 
-## Global Constraints
+Owner decisions: SRG-001 A, SRG-002 A, SRG-008 English canonical text; remediation SRG-001–008 is approved only for the two existing documents. No source code, install, GitHub writes, issue actions, Commit/Push, publication, runtime launch, new review or follow-on execution approved.
 
-- Exact OpenCode 2.5.1。公開 API のみ。非対応版は no-op。他版や非公開 API に無断で切り替えない。
-- Vanilla OpenCode、Herdr・Justice・Freedom・compact 非依存。Server Plugin、外部 DB/プロセス/送信、独自永続化、追加 LLM リクエストなし。
-- 読み取りと人間の画面遷移だけ。Agent 起動・停止・再実行・権限変更、Session/Task 設定/書込禁止。既存 Native 操作を変更しない。
-- Session 親子 Edge と将来の Task 依存 Edge を区別。MVP は session-parent のみ。DAG を推測しない。
-- prompt、Reasoning/Text、Tool input/output、タイトル・description・location path を Plugin の表示/ログ/永続化に含めない。
-- 250 nodes、depth 16（Root=0）、page 50、最大 300 GET/構造取得、総20秒、個別5秒。構造再同期30秒、active poll 5秒、TTL15秒、構造変更 debounce 250ms。各 membership/active/message 並行処理1。
-- 今回は計画作成のみ。コード変更、GitHub 書込、Issue、依存 install、Commit/Push/Release、実機起動、追加レビュー、後続 Task は未承認。将来の明示承認に含まれる操作だけ実行。
-- 重大な安全性・権限・データ保全問題は対象機能を fail-closed。既存作業を妨げず、独立レビュー/限定訂正の循環を自動開始しない。
+## Global constraints
 
-## Review Focus（同一 Task のテスト対象。独立レビューではない）
+Follow Spec §§1–7 throughout:
+- Exact supported deployment of §2.1. Public APIs only. No fallback fork, private API or different version; conditional no-op after setup reaches the gate. Runtime flavor/connection is established independently at deployment, not by version or capability shape alone.
+- Vanilla OpenCode; no mandatory Herdr/Justice/Freedom/compact dependency, server plugin, external DB/process/network, persistence or additional LLM call.
+- Read-only observation plus explicit human-driven native UI operations and ownership-checked cleanup. Permit only the Host-standard UI selection persistence specified in §3.2; no plugin storage/FS/process/HTTP mutation, agent launch/stop/retry, permission/configuration change or Session/Task write. Do not modify native operations or Terminal processes.
+- Session-parent edges only; no inferred task DAG or speculative provider framework.
+- No prompt, Reasoning/Text, Tool input/output, title/description/location path in plugin display/log/persistence.
+- Fixed resource limits from §6: 250 nodes, depth 16 (Root=0), page 50, 300 GETs per membership acquisition, 20s total and 5s individual deadlines; membership 30s, active poll 5s, TTL 15s, structure debounce 250ms; membership/active/message work one in-flight per category; selected corroboration serialized with message work and one pending navigation.
+- Safety/authority/data issues fail-closed for affected observation or navigation, never block or alter native agent execution. Do not start independent review or correction loops. Execute only later explicitly authorized operations.
 
-1. 異なる Root/Project、孤児、循環、fork、合法 cross-location (T2)。
-2. 取得中の追加/削除、cursor loop、上限途中 (T2/T3)。
-3. snapshot/event 競合、shutdown、cache default idle、TTL (T3)。
-4. 旧実行モデル/Tool、revert、特殊文字 (T3/T4)。
-5. 閉じる/切替直後の遅延 read、他 Plugin Panel、狭幅、Dialog/input focus、削除直後 Enter (T4/T5)。
+## Test focus (within the same implementation task, not an independent review)
+
+1. Different Root/Project, orphans, cycles, forks, legitimate cross-directory child and unknown directory (T2/T4).
+2. Structure changes during read, cursor loops, budget limit, navigation invalidation after successful target GET or token issuance (T2/T3/T5).
+3. Snapshot/event races, shutdown, default idle, TTL; run A -> B with witnessed or lost start, no stale busyAt/Tool/model attribution (T3).
+4. Staged/cleared/committed Revert, missing boundary, old in-flight results, optional Job cache without completeness, terminal updates, special characters (T3/T4).
+5. Delayed reads after close/switch, other panels, narrow widths, dialog/input focus; Host UI persistence vs forbidden plugin writes (T4/T5/T6).
+6. TypeScript deployment identity, public local loader, conditional setup gate, optional job capability (T0/T1/T5/T6).
 
 ## File structure
 
-| ファイル | 責務 |
+| File | Responsibility |
 |---|---|
-| package.json, package-lock.json, tsconfig.json, .gitignore | 最小 package、公開型固定 |
-| src/types.ts | 射影型、上限定数、ReadPort |
-| src/scope.ts | Root 確定、BFS、ページ/境界検証 |
-| src/native-read.ts | 公開 SDK Reader、イベント射影 |
-| src/activity.ts | 状態/モデル/時刻/Tool 射影 |
-| src/controller.ts | 世代、poll、購読、cleanup |
-| src/tree.ts | Tree flatten、集計、選択 |
-| src/presentation.ts | 安全なラベル、列幅、操作判定 |
+| package.json, package-lock.json, tsconfig.json, .gitignore | minimal package and pinned public types |
+| src/types.ts | projected types, bounds, ReadPort |
+| src/scope.ts | root resolution, BFS, pagination/boundary validation |
+| src/native-read.ts | public SDK reader and event projection |
+| src/activity.ts | state/model/time/Tool projection |
+| src/controller.ts | generation/revisions, polls, subscription, cleanup |
+| src/tree.ts | tree flattening, counts and selection |
+| src/presentation.ts | safe labels, widths and interaction gating |
 | src/sidebar.tsx, src/panel.tsx | UI |
 | src/tui.tsx | Plugin entry/slot/keymap |
-| test/*.test.ts | 合成 fixture |
-| README.md, docs/compatibility.md | 導入・受入 |
-| LICENSE | 既存 MIT を変更しない |
+| test/*.test.ts | synthetic fixtures |
+| README.md, docs/compatibility.md | usage and acceptance |
+| LICENSE | existing MIT, unchanged |
 
-## 内部契約
+The files above describe future implementation only. No such source or test files are created in the document remediation task.
 
-次の署名は Task 間の契約。型定義の実装は未実施。時刻は epoch ms、ID は空でない文字列。SDK の型/codec を尊重する。
+## Internal contracts
+
+Proposed derived internal signatures; implementation does not yet exist. All timestamps epoch milliseconds, IDs nonempty strings, SDK codec/type validation required. These are minimal projections, not replacement upstream schemas.
 
 ```ts
 type SessionId = string
@@ -68,17 +73,24 @@ type Freshness = "fresh" | "stale" | "unknown"
 type Reason = "READ_FAILED" | "TIMEOUT" | "SCOPE_UNAVAILABLE" |
   "LIMIT" | "CURSOR_LOOP" | "INCONSISTENT" | "UNSUPPORTED_HOST"
 type ModelRef = { providerID: string; modelID: string }
+type LocationRelation = "different-directory" | "same-directory" | "unknown"
 type Scope = { generation: number; rootID: SessionId; projectID: string;
-  rootLocationKey: string }
+  rootLocationKey?: string }
 type SessionRecord = {
-  id: SessionId; parentID?: SessionId; projectID: string; locationKey: string;
+  id: SessionId; parentID?: SessionId; projectID: string; locationKey?: string
   agent?: string; selectedModel?: ModelRef; createdAt?: number;
   busyAt?: number; idleAt?: number; lastOutcome?: Outcome;
   revertMessageID?: string
 }
 type Membership = {
-  scope?: Scope; records: readonly SessionRecord[];
-  completeness: Completeness; reason?: Reason
+  scope?: Scope; membershipRevision: number;
+  records: readonly SessionRecord[]; completeness: Completeness; reason?: Reason
+}
+type StartEvidence = { at: number; source: "execution-started" } // GET may corroborate, not invent
+type ActivityEvidence = {
+  status: Status; freshness: Freshness; runRevision: number;
+  currentStart?: StartEvidence;
+  lastOutcome?: Outcome; lastEnd?: number; pairedPreviousStart?: number
 }
 type ToolObservation = { id: string; name: string;
   state: "streaming" | "running" | "completed" | "error";
@@ -88,7 +100,8 @@ type AssistantObservation = {
   createdAt?: number; completedAt?: number; tools: readonly ToolObservation[]
 }
 type SessionMessages = {
-  assistants: readonly AssistantObservation[]; boundaryKnown: boolean
+  assistants: readonly AssistantObservation[]; boundaryKnown: boolean;
+  boundaryRevision: number; runRevision: number
 }
 type GraphNode = {
   id: SessionId; parentID?: SessionId; agent?: string;
@@ -96,17 +109,20 @@ type GraphNode = {
   modelProvenance: "current-observed" | "last-observed" | "selected" | "unknown";
   currentStatus: Status; lastOutcome?: Outcome;
   createdAt?: number; busyAt?: number; idleAt?: number; elapsedMs?: number;
-  tools: readonly ToolObservation[]; crossLocation: boolean
+  tools?: readonly ToolObservation[]; locationRelation: LocationRelation
 }
 type GraphEdge = { kind: "session-parent"; from: SessionId; to: SessionId }
 type GraphSnapshot = {
-  scope?: Scope; nodes: readonly GraphNode[]; edges: readonly GraphEdge[];
+  scope?: Scope; membershipRevision: number;
+  nodes: readonly GraphNode[]; edges: readonly GraphEdge[];
   completeness: Completeness; activityFreshness: Freshness;
   observedAt?: number; reason?: Reason;
   backgroundRunningOwners?: readonly SessionId[]
 }
 type TreeRow = { id: SessionId; depth: number; isLast: boolean;
   ancestorContinues: readonly boolean[]; node: GraphNode }
+type NavigationToken = { generation: number; rootID: SessionId;
+  membershipRevision: number; targetID: SessionId }
 type ReadEvent =
   | { kind: "connected" }
   | { kind: "structure"; sessionID: SessionId; parentID?: SessionId;
@@ -114,155 +130,205 @@ type ReadEvent =
   | { kind: "execution"; sessionID: SessionId;
       state: "started" | "succeeded" | "failed" | "interrupted" | "shutdown";
       at?: number }
+  | { kind: "revert"; sessionID: SessionId;
+      action: "staged" | "cleared" | "committed"; boundaryID?: string }
+  | { kind: "job"; jobID: string; ownerID?: SessionId; childID?: SessionId;
+      state: "positive" | "invalidated" }
   | { kind: "observation"; sessionID: SessionId }
+type CachedRunningJob = { jobID: string; ownerID: SessionId;
+  childID?: SessionId; recordKey: string }
+type RawMessageProjection = {
+  assistants: readonly AssistantObservation[]; boundaryKnown: boolean
+}
 type ReadPort = {
   get(id: SessionId, signal: AbortSignal): Promise<SessionRecord>
   children(parent: SessionId, cursor: string | undefined,
     signal: AbortSignal): Promise<{ records: readonly SessionRecord[]; next?: string }>
   active(signal: AbortSignal): Promise<ReadonlySet<SessionId>>
-  messages(id: SessionId): SessionMessages
+  messages(id: SessionId, record: SessionRecord,
+    committedBoundaryID?: string): RawMessageProjection
   syncMessages(id: SessionId): Promise<void>
-  runningJobOwners(root: SessionId): readonly SessionId[] | undefined
+  cachedRunningJobs(root: SessionId): readonly CachedRunningJob[] | undefined
   subscribe(listener: (event: ReadEvent) => void): () => void
 }
 type Clock = { now(): number; setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void }
 ```
 
-locationKey は公開 LocationRef から生成する内部照合専用。boundaryKnown は revert 無し、または当該境界が cache 内で確認でき、その前だけを射影したとき true。境界欠損では false。背景 Job が取得不能なら backgroundRunningOwners を omit。Task DAG 用の汎用 Provider framework は実装しない。
+Interpretation:
+- locationKey is an internal identifier derived only from a validated public Location.PublicRef.directory; absent means unknown, not equality. No workspaceID assumed; no path displayed. Root and member relations are projected separately from membership.
+- Controller stamps membershipRevision, runRevision and boundaryRevision, not the upstream adapter. Raw message projections are never published alone. Adapter checks the actual ordered transcript against the current record's revert boundary (and post-commit evidence where required); only project before a staged boundary. If public cache cannot establish a synced, coherent post-event transcript, boundaryKnown=false and no message-derived model/Tool is emitted. No lexical ID ordering. Controller stores the last observed committed boundary ID until revalidation, rejects stale completion and stamps a validated projection only when current. CurrentStart requires positive evidence under §4.2, not a raw busyAt.
+- Tool absence in GraphNode means unknown; empty tools only if current execution and observation support confirmed empty in the observed projection, not a historical total. BackgroundRunningOwners omitted if no fresh positive cache observation; never publish an empty array as 'no background jobs'. recordKey is derived only from validated non-content job identity/status/version metadata available in public records; if not distinguishable, invalidated entries stay hidden pending coherent new event. No private Job sync, independent Job poll, or task-DAG framework.
+- Navigation token remains revocable through the final synchronous UI check. Controller checks current scope, revision, membership and eligibility; UI checks current selection, focus, panel identity, lease and route as well. Neither claims atomic server existence.
+- Freshness and current status are independent of last outcome. Projector receives explicit activity evidence; run boundaries and invalidation are Controller responsibilities.
 
 ---
 
-## Task 0 — 承認・固定前提 Gate
+## Task 0 — Authorization and pinned deployment gate
 
-- [ ] Human Owner の承認scopeを確認。現時点は未承認なので実行しない。
-- [ ] Repository、Branch、HEAD、working tree、設計/計画の一致。策定時 HEAD から変化した場合、承認済み文書追加だけであることを確認。競合/製品の変更は Owner に戻す。reset/clean/clone の無断実行禁止。
-- [ ] 固定 v2.5.1 と published @opencode/plugin/client/theme 2.5.1、OpenTUI/Solid peer version、公開型を確認。compact の記録では OpenTUI 0.9.13 / Solid 1.9.17 が候補。runtime と published metadata を区別。
-- [ ] 必須 API/package 解決不成立なら BLOCKED、private API/Fork/別版へ変更しない。install が許可されている場合だけ Task 1 へ進む。
+- [ ] Confirm Owner implementation scope. Current approval is document-only; this task has not started.
+- [ ] Verify Repository, Branch, HEAD, working tree, design and plan identity. Baseline HEAD is the approved two-document commit; any future document-only correction must be explicitly applied/approved as the implementation starting point. If unexpected files, product changes or conflicting edits exist, stop and return to Owner; no unauthorized reset/clean/clone.
+- [ ] Establish actual TypeScript TUI executable provenance/path/version 2.5.1, local server executable/version 2.5.1, configuration and connection identity with isolation. Confirm launch uses the TypeScript/Solid/OpenTUI entry, not the same-tag Rust compatibility carrier. Use normal release/build provenance and authorized CLI/config/connection evidence; no private data probing. If unavailable, BLOCKED, no enabling or graph reads. Do not treat app.version or API shape as a flavor proof. Identify the isolated TUI config path for the selected executable and the supported explicit local package directory entry in its `plugins` array (Spec §2.1); record the exact path/launch command for Task 6 without launching now. No remote/attach/mixed-version target.
+- [ ] Confirm pinned upstream SHA and published @opencode/plugin/client/theme 2.5.1 metadata and types; confirm OpenTUI/Solid peer versions (compact record 0.9.13/1.9.17 candidates, not runtime evidence). Distinguish package metadata, compile evidence, loader outcome and runtime. No install until explicitly approved.
+- [ ] Validate prerequisites for the normal local package loader (named package manifest, ./tui export, public plugin array, default V2 definition). Unpublished package must be loadable through this path, not a custom import shim or server plugin. Record unresolved details as BLOCKED when needed; no alternate private loader/Host/version.
+- [ ] Required public APIs and optional job capability checked independently as in Spec §2.1; preflight cannot substitute for actual setup gate or runtime loading. Proceed to T1 only after implementation and installation permissions and relevant prerequisites are met.
 
-## Task 1 — Package と型境界
+## Task 1 — Package and type boundaries
 
-**Files:** package.json, package-lock.json, tsconfig.json, .gitignore, src/types.ts, test/types.test.ts。
-**Produces:** 上記 types、`SUPPORTED_HOST="2.5.1"`、`supportsHost(version:unknown):boolean`、`LIMITS={nodes:250,depth:16,page:50,requests:300,membershipDeadlineMs:20000,requestDeadlineMs:5000,membershipIntervalMs:30000,activeIntervalMs:5000,activeTtlMs:15000,debounceMs:250}`。
+**Files:** package.json, package-lock.json, tsconfig.json, .gitignore, src/types.ts, test/types.test.ts.
 
-- [ ] Package は private 開発中、version 0.1.0 目標、type=module、exports './tui' -> './src/tui.tsx'（T5で実体作成）、既存 MIT。候補 npm 名 @yohi/opencode-agent-graph は公開 Registry/名前の最終確認まで未公開。配布物は src/README/docs/LICENSE。
-- [ ] 確認済み dependency/peer を exact で devDeps と lockfile に固定。Host の Solid/OpenTUI は runtime module resolution を用い bundle しない。tsconfig strict/noEmit/allowImportingTsExtensions、JSX preserve + jsxImportSource '@opentui/solid'（実際の刊行型との整合を確認）。純粋層は Node 24 type stripping に対応、.ts import を利用。
-- [ ] Red: supportsHost("2.5.1")=true、"2.5.0","2.5.2","2.5.1-preview",undefined=false、LIMITS の全値一致を test。
-- [ ] scripts: test=`node --experimental-strip-types --test test/*.test.ts`、typecheck=`tsc --noEmit`。承認された install/lock 作成を行い、`npm test` の export 未定義による fail を確認。
-- [ ] Green: types と定数を実装し `npm test`, `npm run typecheck`。T5 まで entry 未作成は許容。Commit 承認がある場合だけ局所 Commit、ない場合は working tree に保持。
+**Produces:** internal types above; `SUPPORTED_HOST="2.5.1"`; `supportsHost(version:unknown):boolean` (version predicate only, not flavor/server proof); `LIMITS={nodes:250,depth:16,page:50,requests:300,membershipDeadlineMs:20000,requestDeadlineMs:5000,membershipIntervalMs:30000,activeIntervalMs:5000,activeTtlMs:15000,debounceMs:250}`.
+
+- [ ] Private development package, target 0.1.0, type=module, named candidate @yohi/opencode-agent-graph, exports './tui' -> './src/tui.tsx' (created in T5), MIT unchanged. Do not publish or finalize registry/name without permission. Distribution src/README/docs/LICENSE.
+- [ ] Pin verified dependencies/peers in devDependencies and lockfile; Host resolves runtime Solid/OpenTUI rather than bundling a second copy. tsconfig strict/noEmit/allowImportingTsExtensions, JSX preserve and jsxImportSource '@opentui/solid' subject to published types confirmation. Pure layer supports Node 24 type stripping with .ts imports.
+- [ ] Red: supportsHost("2.5.1") true, "2.5.0"/"2.5.2"/"2.5.1-preview"/undefined false; all LIMITS exact. Explicitly do not describe this as unsupported-loader or Rust detection.
+- [ ] Scripts test='node --experimental-strip-types --test test/*.test.ts', typecheck='tsc --noEmit'. Authorized install/lockfile only. Observe expected red failure for unimplemented exports.
+- [ ] Green: implement projection types/constants and version predicate; npm test and npm run typecheck. TUI entry may remain absent until T5. Commit only if separately authorized, otherwise leave worktree.
 
 ## Task 2 — Session Scope / bounded membership
 
-**Files:** src/scope.ts, src/native-read.ts, test/scope.test.ts, test/native-read.test.ts。
-**Consumes:** ReadPort, Membership, SessionRecord, LIMITS。
-**Produces:** `resolveMembership(port:Pick<ReadPort,"get"|"children">, sessionID:SessionId, generation:number, signal:AbortSignal, clock:Clock):Promise<Membership>`、`projectSession(value:unknown):SessionRecord|undefined`、`createScopePort(context:Context):Pick<ReadPort,"get"|"children">`。
+**Files:** src/scope.ts, src/native-read.ts, test/scope.test.ts, test/native-read.test.ts.
 
-- [ ] Red fixture tests:
-  - child C -> R、R -> C,S、C -> G: 取得 IDs R,C,S,G、別 Root X は混入なし。
-  - 50 child + next cursor: 次ページ取得、parentID/limit/cursor の正確な呼出を spy で確認。
-  - cursor repeat、251 node、depth17、 GET 301回目、総20s 経過: 上限を超える前に Partial で停止。
-  - requested ID mismatch、親鎖欠損/cycle/Project 違い: unavailable、前 Root records は無し。
-  - 不正 child parentID、重複/cycle、別 Project: partial、当該 edge/node 除外。
-  - fork あり parentID なし: 自身が root。別 location の同 Project child は明示親経路のみ許可、同 directory の別 Root は除外。
-  - page error/not found/abort: partial（scope 未確認なら unavailable）、raw error 不表示。
-  - adapter: get/list 以外呼ばず signal を渡す。title/permissions/path を表示用に保持しない。
-- [ ] `npm test` で未実装による fail を確認。
-- [ ] Green: 親鎖検証→BFS、cursor set/visited set/budget、case ごとの reason。初回 list は parentID + limit=50、以後は公開 cursor に従う。unknown input を coercion せず、page/error/abort を分類。deadline 後の完了は無視する。
-- [ ] `npm test`, `npm run typecheck`。局所 Commit は承認時のみ。
+**Consumes:** ReadPort, Membership, SessionRecord, LIMITS.
+
+**Produces:** `resolveMembership(port:Pick<ReadPort,"get"|"children">,sessionID:SessionId,generation:number,signal:AbortSignal,clock:Clock):Promise<Omit<Membership,"membershipRevision">>`, `projectSession(value:unknown):SessionRecord|undefined`, `createScopePort(context:Context):Pick<ReadPort,"get"|"children">`. Controller owns revision stamping.
+
+- [ ] Red fixtures:
+  - Child C -> R, R -> C,S, C -> G: only R,C,S,G; unrelated Root X excluded.
+  - 50 children + next cursor: next page, exact parentID/limit/cursor calls.
+  - Repeated cursor, 251 nodes, depth 17, 301st GET, 20s deadline: stop before exceeding applicable bounds with Partial (unresolved Root => unavailable).
+  - Requested ID mismatch, missing ancestors/cycle/different Project: unavailable, no previous Root records.
+  - Invalid child parentID, duplicate/cycle/different Project: partial; exclude offending node/edge.
+  - Fork without parentID => own root. Explicitly verified same-Project child in different directory included; same directory unrelated Root excluded. Valid public directory key compared to Root as different-directory, same-directory, or unknown for absent/uncomparable value. Missing directory must not invalidate an otherwise legitimate parent chain or claim same Workspace. Public records without workspaceID are normal; no inferred workspace/worktree identity. Assert no filesystem lookup or path leakage. T4 verifies labels.
+  - Page error/not found/abort: Partial if scope verified, otherwise unavailable; fixed reason only.
+  - Adapter only get/list with signal; no display retention of titles, permissions or paths (internal comparison key only).
+- [ ] Red via npm test, then Green parent-chain validation -> BFS, visited/cursor sets and budgets. Initial parentID+limit=50, continuation per public cursor. Strict codec validation, no coercion of unknown input. Reject late completions after deadline. Distinguish location metadata from membership validation.
+- [ ] npm test, npm run typecheck; local commit only if authorized.
 
 ## Task 3 — Activity projection / shared Controller
 
-**Files:** src/activity.ts, src/controller.ts, src/native-read.ts, test/activity.test.ts, test/controller.test.ts, test/native-read.test.ts。
-**Consumes:** Task 2 の membership と ScopePort。
+**Files:** src/activity.ts, src/controller.ts, src/native-read.ts, test/activity.test.ts, test/controller.test.ts, test/native-read.test.ts.
+
+**Consumes:** T2 membership and scope port, Spec §§4.1–4.3, 5–6.
+
 **Produces:**
-- `projectGraph(membership:Membership, activity:ReadonlyMap<SessionId,Status>, freshness:Freshness, observations:ReadonlyMap<SessionId,SessionMessages>, now:number, observedAt?:number):GraphSnapshot`
+- `projectGraph(membership:Membership,activity:ReadonlyMap<SessionId,ActivityEvidence>,observations:ReadonlyMap<SessionId,SessionMessages>,boundaryRevisions:ReadonlyMap<SessionId,number>,now:number,observedAt?:number):GraphSnapshot` (optional positive background owner summary attached by Controller).
 - `createReadPort(context:Context):ReadPort`
 - `createController(port:ReadPort,clock:Clock):Controller`
-- Controller = `{acquire(sessionID:SessionId):()=>void; snapshot():GraphSnapshot; subscribe(listener:(snapshot:GraphSnapshot)=>void):()=>void; observe(sessionID:SessionId):void; canNavigate(id:SessionId):Promise<boolean>; refresh():void; dispose():void}`。acquire は visible view lease、release は冪等、subscribe は現在値を1回＋更新時発行。observe は選択ノードの補完優先。
+- Controller = `{acquire(sessionID:SessionId):()=>void; snapshot():GraphSnapshot; subscribe(listener:(snapshot:GraphSnapshot)=>void):()=>void; observe(sessionID:SessionId):void; canNavigate(id:SessionId):Promise<NavigationToken|undefined>; isNavigationValid(token:NavigationToken):boolean; refresh():void; dispose():void}`. acquire = visible-view lease; release idempotent; subscribe emits current value once then updates; observe prioritizes selected-node completion. Token check synchronous.
 
-- [ ] Red:
-  - active未取得/stale/失敗は unknown、fresh snapshot に R,C があれば running/他 idle。idle と last succeeded は別、running と過去 outcome も別。
-  - busyAt=1000 now=4000 => elapsedMs=3000、欠損/未来/逆転は undefined。last run の時刻と current を混同しない。
-  - childの busyAt 以降 assistant.model は current-observed、過去だけ last-observed、revert 未確認は selected/unknown、selected を actual としない。過去の running tool や他 Session の Tool を current にしない。時刻不明は current と断言しない。
-  - active request中 started 到達、古い empty set が resolve しても running を上書きしない。terminal と古い active set も同様。shutdown/時刻矛盾は unknown で再読込。TTL15000ms で unknown。
-  - R1 待ちから R2 acquire、旧 generation resolve は publish 不可。最後の lease release / unload => unsubscribe/clear timer/abort、cache sync の遅延結果は無視。複数 view 同 Root の poll は1。
-  - known parent の child create => dirty debounce250ms、known delete/change => 即不確実化。別 Root イベントは表示更新なし。取得中の構造変化は complete として発行しない。server.connected は新世代/active unknown。複数 tick で同一種類の request が重複しない。
-  - navigation guard: scope 外/削除/再取得 fail/世代変更/親 mismatch => false、valid selected => true。
-  - native adapter: session.created/deleted/変更、execution lifecycle、step/tool observation、server.connected の型と ID を厳密に確認。unknown envelope は無視。active は Object.keys を set 化。messages は assistant model、time、tool name/id/state/time のみ。revert 境界確認。running Job owner は scope 内のみ。job API 欠損/throw => undefined。
-  - spy: get/list/active、message cache/read sync、job read、event subscribe 以外呼ばない。prompt/content/args/result/Reasoning/description 生値なし。
-- [ ] `npm test` で未実装テスト fail。
-- [ ] Green: projector は純粋、active結果を scoped ID に限定、fresh snapshot の後に受けた lifecycle を適用。未確定・矛盾 ID は unknown の map entry。shutdown は success にしない。取得中に受けた event を古い snapshot が上書きしない。job は補助集計で本人 running と同義にしない。
-- [ ] Controller は subscribe を初回取得より先に開始。membership30s、active5s、TTL15s、debounce250ms、各 in-flight1、Clock は fake で検証。世代・lease・現在 route の対応を publish 前に確認。Client signal/deadline を活用。cache sync は abort 非対応のため期限後も新規同期を重ねず、表示を劣化。再試行は定期 tick/明示 refresh。
-- [ ] message sync は選択ノード優先、最大1。同時の選択要求は最新1件のみ待機。未同期の他ノードは cache 射影か unknown。全履歴の一括 fetch は禁止。取得済みメッセージは生値を独自保存しない。
-- [ ] canNavigate は現在の scope に存在する対象を get し親 chain/Project/ID を現世代で再確認、5秒個別/20秒総 deadline、世代変更や欠損で false。UI 遷移自体は T5。
-- [ ] `npm test`, `npm run typecheck`。局所 Commit は承認時のみ。
+### Red fixtures (SRG-003–007 and preserved original tests)
+
+- [ ] Fresh active set R,C => running, other verified member idle; missing/stale/failure => unknown; separate last outcome, no Idle=Completed equivalence.
+- [ ] With witnessed current-start at 1000 and now 4000 elapsed=3000; missing/future/contradictory start unknown. Pair previous duration only if coherent same-run end; A idle/end plus B busy not paired.
+- [ ] A has old busyAt/model/running Tool, then B start event (valid timestamp) with A cached: A not current, B observations only by credible event/time/order and runRevision; new run invalidates prior current projections immediately.
+- [ ] A record remains but B is observed only via active set, including continuously running ID without witnessed new start: current start/model/Tool/elapsed unknown, no A current labels. A may be last-observed only with valid boundary; selected model separate. A newer raw busyAt alone is insufficient. Subsequent independently coherent start evidence can recover current projection. Old run messages and other Session tools never become current; ambiguous/absent times not current.
+- [ ] Active request races started or terminal event: old snapshot cannot override newer evidence; conflicting time/shutdown => unknown and re-read, stale at 15000ms. Status freshness and runRevision preserved through projector.
+- [ ] Boundary fixtures: stage revert after already published model/Tool (including last-observed) => immediately clear, increment boundaryRevision, invalidate pre-event reads; with known transcript position, reproject strictly before it only after current boundary/cache coherent. Unknown boundary => unknown message fields. Cleared => no stale restoration, require new coherent no-boundary read. Committed => invalidate, confirm post-event truncation in ordered transcript; unknown boundary/history or sync failure stays unknown. Non-orderable message IDs prove no lexical comparison. Delayed pre-revert message sync cannot republish even if same run or Root. No need to wait 30s poll. Independent selected model/status retained only when valid.
+- [ ] R1 pending then acquire R2: no old-generation publish; final lease release/unload clears subscription, timer and abort; late nonabortable sync ignored; same Root two views one poll; no duplicate in-flight reads.
+- [ ] Known-parent create => dirty/debounce250ms; member delete/change => immediate uncertainty and revision invalidation; unrelated proven outside event ignored. Structure event during acquisition => no Complete; connected creates new generation with unknown active.
+- [ ] Navigation: scope outside/deleted/parent mismatch/failed read/generation change => no token. Valid verified path => token. Deliver target delete after successful target GET and before ancestor GET resolves, and ancestor move in same window: no valid token. Also deliver structural invalidation after token resolves but before UI check: isNavigationValid=false even if route/selection unchanged. T5 verifies router call count zero. Conflicting membership refresh, focus/lease switch invalidate relevant checks. No atomicity claim.
+- [ ] Adapter validates exact public envelopes and IDs for structure, lifecycle, step/tool observation, server.connected and three revert events; unknown envelopes ignored. Active keys only. Minimal model/agent/time/Tool fields, no bodies; boundary validated with public Session record and ordered transcript. Missing/malformed boundary unknown.
+- [ ] Background Jobs: empty unsynced cache -> omitted/unknown, no exact zero; absent API/throw -> omitted; positive running job with verified owner/child -> cache-observed marker only; outside scope or invalid/terminal record -> excluded. Terminal/removal update invalidates immediately, unchanged obsolete cached record cannot revive; genuinely new coherent positive observation can reappear. If no distinguishable record fingerprint/update or freshness evidence, remain hidden. Generation/reconnect/TTL/uncertainty clear projection. No hidden assumption that job cache has synced or fresh zero count. Optional capability outcome separate from core AC-04.
+- [ ] Spy: allow only session get/list/active, message cache/sync, optional job cache read, subscribe. No extra private sync, prompt/content/args/result/reasoning/description raw values or execution/mutation API. Bound selected-node corroboration reads and ensure only current selection work.
+
+### Green
+
+- [ ] Run npm test to observe expected red failures, then implement pure graph projection. Intersect active IDs with current verified Scope; maintain explicit status/freshness and independent last outcome. Controller owns runRevision/currentStart; invalidate on new/coherence-lost run, new active-only observation without contemporaneous start evidence, terminal/shutdown/reconnect/failure/TTL/status transition as Spec §4.2. Current tool/model/elapsed only from verified same-run projection with matching runRevision and boundaryRevision. CurrentStart comes from witnessed timestamped execution.started; get may corroborate but never instantiate a current run from busyAt alone. Do not silently carry a prior start across unsupported active-only observation. Last outcome/lastEnd from coherent public record or terminal event; paired previous start only if evidence shows same run.
+- [ ] Subscribe before initial read; reconcile newer lifecycle against older polls, unknown on conflict. Timers/bounds per Spec §6 and LIMITS. Each publish checks generation/root/relevant revisions; cache sync is nonabortable, late result ignored while pending, no replacement parallel sync. Retry only periodic tick or explicit refresh. Use fake clock.
+- [ ] Message sync selected-node priority, max one pending and latest request waiting; other nodes use validated cache or unknown. Serialize current public Session record corroboration and sync within same selected work/deadlines, no unbounded history fetch. Controller increments boundaryRevision synchronously on staged/cleared/committed and discards both current and past Message projections. Keep only needed commit boundary ID and require fresh coherent public record and post-event transcript; revision guards prevent stale response publication. Do not assume a successful sync alone proves boundary or freshness; if the public read cannot prove it, remain unknown. Do not reconstruct data by ID order; clear on uncertain history. Recompute only after validation.
+- [ ] Cache-only Jobs per Spec §4.2: re-read validated positive records on acquisition, existing active tick and relevant public Job events when available; no separate sync/poll. Track positive cache records and invalidation per job identity/record version in memory; drop on terminal/remove, uncertain scope/freshness or generation. Never resurrect from the same stale cache after observed terminal event; use new coherent positive event/changed record or stay unknown. Bound to current verified scope and existing processing budgets. No confirmed zero, distinguish unavailable capability from core.
+- [ ] canNavigate: capture scope/generation/revision/id; target and ancestor read chain same project/IDs, current membership, total 20s/individual 5s, depth/one pending navigation. On any relevant known structure event (incl ambiguous affected chain) increment revision synchronously before debounce; on conflicting membership refresh likewise. Check before/after awaited reads, and return token only if still eligible. isNavigationValid checks same generation/root/revision and currently valid target, synchronous. On obsolete token no side effects. UI navigation in T5.
+- [ ] npm test, npm run typecheck; local commit only if authorized.
 
 ## Task 4 — Tree layout / presentation
 
-**Files:** src/tree.ts, src/presentation.ts, test/tree.test.ts, test/presentation.test.ts。
-**Consumes:** GraphSnapshot, GraphNode, TreeRow。
-**Produces:** `flattenTree(snapshot:GraphSnapshot):readonly TreeRow[]`、`summarize(snapshot:GraphSnapshot):{running:number;idle:number;unknown:number}`、`resolveSelection(rows:readonly TreeRow[],selectedID?:SessionId):SessionId|undefined`、`moveSelection(rows:readonly TreeRow[],selectedID:SessionId|undefined,delta:-1|1):SessionId|undefined`、`sanitizeLabel(value:string):string`、`formatRow(row:TreeRow,width:number,ascii:boolean):{primary:string;detail?:string}`、`canHandlePanelKey(focused:boolean,targetFocused:boolean,ownPanel:boolean,interactive:boolean):boolean`。
+**Files:** src/tree.ts, src/presentation.ts, test/tree.test.ts, test/presentation.test.ts.
 
-- [ ] Red: R -> A -> G、R -> B の depth=[0,1,2,1]、ancestorContinues/isLast を assert。createdAt同値 ID昇順、時刻不明末尾、duplicate/cycle で無限再帰なし、孤児は除外。empty rows/0 counts。
-- [ ] Red: update/reorder でも selected ID 維持、delete A -> Root/先頭、上下端 clamp、空は undefined。消失 ID で遷移不可。
-- [ ] Red: ANSI/ESC/Bidi/control除去、CJK/emoji/結合文字/長い model ID で cell overflow 無し。24未満 summaryのみ、24〜39 は Agent+Status、40以上 detail。Tool 最大3、current/last/selected/unknown ラベルを区別。
-- [ ] Red: key guard は全trueのみ true、他 Panel/入力/Dialog は false。
-- [ ] `npm test` で Redを確認。Green: 純粋 DFS・接続線/ASCII fallback、grapheme幅の保守的計算（公開 Host cell幅 API が使える場合はそれを優先）、長い表示の切詰め。外部 DAG layout library なし。狭幅 summary はViewで個別行を描画しない。
-- [ ] `npm test`, `npm run typecheck`。局所 Commit は承認時のみ。
+**Consumes:** GraphSnapshot, GraphNode, TreeRow.
 
-## Task 5 — Native UI 統合
+**Produces:** `flattenTree(snapshot:GraphSnapshot):readonly TreeRow[]`, `summarize(snapshot:GraphSnapshot):{running:number;idle:number;unknown:number}`, `resolveSelection(rows:readonly TreeRow[],selectedID?:SessionId):SessionId|undefined`, `moveSelection(rows:readonly TreeRow[],selectedID:SessionId|undefined,delta:-1|1):SessionId|undefined`, `sanitizeLabel(value:string):string`, `formatRow(row:TreeRow,width:number,ascii:boolean):{primary:string;detail?:string}`, `canHandlePanelKey(focused:boolean,targetFocused:boolean,ownPanel:boolean,interactive:boolean):boolean`.
 
-**Files:** src/tui.tsx, src/sidebar.tsx, src/panel.tsx, test/plugin-contract.test.ts, README.md。
-**Consumes:** createController/createReadPort/Tree helpers。
-**Produces:** `Plugin.define({id:"opencode-agent-graph",setup(context)})`、SidebarSummary、AgentGraphPanel、公開 ./tui entry。
+- [ ] Red R -> A -> G and R -> B depth [0,1,2,1], correct ancestorContinues/isLast; created ascending, missing last, same-time ID order; duplicate/cycle no infinite recursion, exclude orphan; empty rows/zero known session counts.
+- [ ] Selection persists by ID on update/reorder; deletion -> Root/first; clamp ends, undefined empty; removed ID cannot navigate on same event.
+- [ ] ANSI/ESC/Bidi/control sanitization, CJK/emoji/combining/long model ID no overflow; <24 summary only, 24–39 Agent+Status priority, >=40 detail. At full detail valid different-directory child labeled cross-location; unknown relation labeled unknown, same-directory never presented as same Workspace. Compact marker where room allows, no raw path in any width, summary-only exemption. Verify no unrelated Root in rows; scope fixtures from T2.
+- [ ] Tool names max3, current/last/selected/unknown model labels, missing current elapsed/Tools rendered Unknown, no previous running Tool presented as current. Background optional positive cache-observed only; undefined never displays zero.
+- [ ] Key guard all required true only, other Panel/input/Dialog false.
+- [ ] npm test red, then pure DFS, connectors/ASCII fallback, conservative grapheme widths (public Host cell-width API if available), safe truncation; no DAG layout dependency. Narrow summary rendered by View without individual rows.
+- [ ] npm test, npm run typecheck; local commit only if authorized.
 
-- [ ] Red: pure registration descriptor / guard fixture: non-target host は register/read 無し、own panel name のみ render、home command disabled、panel.open false で failure toast。slot は append sidebar.content/session.panel、replace 不使用。必要なら純粋な registration descriptor を src/registration.ts に抽出。TSX runtime の load は T6 で検証し、fixture で実機 PASS としない。
-- [ ] `npm test` で Red確認。Green: `@opencode/plugin/tui` import、setup version gate → context ごと Controller1件。Slot disposer を保持。Keymap.layer は void を返すので disposer扱いしない。Host/component lifecycle を利用。
-- [ ] command: id opencode-agent-graph.open, slash {name:"agent-graph"}, palette:true。Session Route のみ enabled。run 内で route を再確認し ui.panel.open("opencode-agent-graph.session-tree",{presentation:"panel"})。false なら toast。自動openなし。
-- [ ] Sidebar: reactive subscription/acquire と cleanup、Root/Route変化、新世代では Loading/Unknown。非表示で取得しない。起動案内と summary、既存 slotを残す。
-- [ ] Panel: own name guard、PanelInput.sessionID/width/focused/presentation、Host theme、scrollbox。上下/Enter/f は own target focus に限定。Host の close/fullscreen/focus と Escape を尊重。公開APIのみでは scope を安全に制御できないと判明した場合は当該キーを無効化して Owner に報告（該当受入 BLOCKED）。Renderer内部操作なし。
-- [ ] Enter: selected ID/世代を capture、await canNavigate、同じ選択/lease/route を確認した場合だけ router.navigate({type:"session",sessionID:id})。失敗時は固定分類表示、実行系 API禁止。
-- [ ] cleanup: 自 Plugin の panel のみ ui.panel.current で所有確認して必要時 close、他 Plugin を閉じない。release/dispose/slot unregister/Host keymap ownership。No route mutation on unload。
-- [ ] `npm test`, `npm run typecheck`, `npm pack --dry-run --ignore-scripts` で entry/source/license を確認。実際の公開設定を確認した README と状態の意味/制約を記載。publishは禁止。局所 Commit は承認時のみ。
-- [ ] 成果: 静的検証済みMVP。実機未確認を残す。
+## Task 5 — Native UI integration
 
-## Task 6 — 隔離 Host での受入（別途実行許可の範囲内）
+**Files:** src/tui.tsx, src/sidebar.tsx, src/panel.tsx, test/plugin-contract.test.ts, README.md.
 
-**Files:** docs/compatibility.md, 必要時 README.md。
-**Gate:** 2.5.1 actual executable、隔離 config/data/workspace、既存 production root への影響なし、実機起動/導入の明示承認。実行を伴う fixture は承認済み local/free モデル・非機密データ・予算のみ。不成立は BLOCKED/NOT_RUN、課金・設定変更・再実行は無断で行わない。
+**Consumes:** createController/createReadPort/tree helpers and Spec §§2.1,3,4.1,6.
 
-- [ ] AC-01/02: Herdr無しのisolated 2.5.1で load、Sidebar、/agent-graph、Panel 開閉。非対応版は unit で確認、別版インストール不要。
-- [ ] AC-03/04: 許可済み Root/Child/Grandchild、Native Subagents表示/API と照合、観測model/time/tool/outcome/背景job。IdleとCompleted を混同しない。
-- [ ] AC-05: 再表示/再接続で loading/unknown、実機エラー誘発が未承認なら unit のみ、runtime行はNOT_RUN。snapshot race/TTL等は fake clock fixture。
-- [ ] AC-06/07: 選択→Native Route、別Root切替、他Projectの混入なし、合法cross-location。複数Worktreeが未承認ならunitのみ/該当runtimeはNOT_RUN。
-- [ ] AC-08: 24/40 columns、resize、fullscreen、閉じる、入力/Dialog、Composer既存操作、unload cleanup。本来のNative Agentを停止しない。
-- [ ] AC-09: Vanilla必須。既存Justice/Freedom/compact/外部ペインpluginの許可済み隔離環境が利用できる場合のみ最小の共存確認。未導入なら無断追加せずNOT_RUN。Herdrは必須にしない。
-- [ ] AC-10: read-only spy/静的allowlist、no prompt/create/update/remove/tool、no FS/外部HTTP/proc。許可された観測で追加LLMリクエスト無し。実データ・機密・生トレースは収集せず件数/分類のみ。観測手段がないruntime行はNOT_RUN。
-- [ ] AC別に unit/static/runtime PASS/FAIL/BLOCKED/NOT_RUN、Host/package/commit identity、残余リスク。人間の入力破壊、重大誤帰属、機密漏えい、実行API呼出は対象機能を停止しOwnerへ戻す。
-- [ ] 最終 `npm test`, `npm run typecheck`, `npm pack --dry-run --ignore-scripts` の結果を記録。許可された操作だけ行う。追加独立レビューを起動しない。
+**Produces:** default `Plugin.define({id:"opencode-agent-graph",setup(context)})`, SidebarSummary, AgentGraphPanel and public ./tui export.
+
+- [ ] Red registration descriptor/guard fixtures: unsupported version and missing required capability after setup reached => zero graph reads/slot/keymap/timer registration; optional job missing => core still eligible. Distinguish import/loader failure (not verified by setup fixture) from setup gate. Test no import-time effects. Only own Panel name renders, command disabled on Home/non-Session, panel.open false => toast if possible; slots append sidebar.content/session.panel, no replace. Use pure src/registration.ts if needed; actual loader T6.
+- [ ] Green after red: @opencode/plugin/tui import, validate context.app.version and all mandatory callable public capabilities before creating Controller/graph work per Spec §2.1. Runtime view inputs validated at use; if necessary focus/presentation contracts cannot be established, omit affected controls and report BLOCKED, never use private tree. Optional Job not required. No claim that identical app.version/capability shape proves executable flavor or server version. Supported deployment is the T0/T6 verified prerequisite; no activation outside it. Register slot disposers and lifecycle; keymap.layer returns void, not a disposer.
+- [ ] Command id opencode-agent-graph.open, slash agent-graph, palette true, Session only. Recheck route in run; explicit human invocation ui.panel.open("opencode-agent-graph.session-tree",{presentation:"panel"}), false => toast. No automatic open. Only native UI APIs, no direct Terminal or storage calls. Contract fixture verifies no selectTerminal/storage/mutation calls from plugin. Host-standard selection clearing/persistence per Spec §3.2 is allowed; its real effect is tested T6, not claimed from spy.
+- [ ] Sidebar reactive acquire/subscription/cleanup, new generation on changed Root/route, loading/unknown; no acquisition when both views absent. Preserve host slots.
+- [ ] Panel own name guard, PanelInput.sessionID/width/focused/presentation, Host theme, scrollbox. Up/down/Enter/f limited to own target focus. Respect Host close/fullscreen/focus/Escape; no private renderer. Missing public input gating => disable affected key and report BLOCKED.
+- [ ] Enter captures selected ID, visible lease, active Panel/route/focus/generation; await canNavigate. Compare those still-current values and check isNavigationValid(token) synchronously immediately before ui.router.navigate({type:"session",sessionID:id}) with no intervening await. Deleted/moved, stale token/scope, changed lease/selection/route/focus or failed read => fixed failure status and no call. Spy regression: after target GET before ancestor GET completes deliver delete or ancestor move, router.navigate count=0; invalidate after token issuance before final check, likewise count=0. Valid unchanged target navigates once. No execution API or implied atomic server guarantee.
+- [ ] Cleanup ownership-check panel.current, close only own Panel as needed, never close other plugin; dispose/release/slot unregister/Host keymap ownership, no route mutation on unload, no Terminal selection restoration.
+- [ ] npm test, npm run typecheck, npm pack --dry-run --ignore-scripts confirm entry/source/license, not actual publication. README records supported deployment, exact local loading route when verified, state/Unknown limits, Host UI persistence and no other-version promise. English canonical README. No publish. Local commit only if authorized.
+- [ ] Output static-verified MVP if evidence passes; runtime remains separate.
+
+## Task 6 — Isolated Host acceptance (only with separate authorization)
+
+**Files:** docs/compatibility.md, README.md if needed.
+
+**Gate:** T0 verified actual TypeScript TUI 2.5.1 plus local 2.5.1 server identity, package identity, isolated config/data/workspace and no production impact. Explicit permission for install/launch/fixture execution and inspection of isolated UI selection state; only approved local/free model, synthetic data, approved budget. Missing prerequisite -> BLOCKED/NOT_RUN; no unauthorized billing, settings changes or retry. Record exact launch command and config path obtained in T0. No alternate Rust/remote/server version; no unapproved production observations.
+
+- [ ] AC-01: normal unpublished local package path as Spec §2.1 and T0: set only authorized isolated TUI config `plugins` array to absolute local package directory or file URL; package manifest named, ./tui export, default Plugin definition. Confirm loader resolve/import result (Host plugin listing/status such as /plugins and approved observation), setup reached and required capability gate succeeded as separate evidence; then actual slot/command activation. Failed loader = BLOCKED/FAIL as observed, not a no-op PASS. Conditional unsupported-version/missing-API setup fixture only, no other-version install. Optional missing Job does not prevent core gate.
+- [ ] AC-02: Herdr-free vanilla same-version isolated Host displays Sidebar and opens/closes /agent-graph Panel.
+- [ ] AC-03 / AC-04: approved Root/Child/Grandchild, compare native Subagents/API, model/time/Tool/outcome and unknown handling. Mandatory execution evidence and metadata separate from optional cache-observed background Job; positive scope-validated job only if observable, otherwise record NOT_RUN/BLOCKED for optional subcheck with reason, no zero claim. Do not reduce core AC.
+- [ ] AC-05: reopen/connect -> Loading/Unknown, failure/TTL/race/shutdown and A-to-B current fields per T3 fixture. Revert staged/cleared/committed and missing boundary fixture plus authorized live observations only; do not invoke mutation/revert/agent control from plugin. If live error/revert induction lacks permission or means, unit only, relevant live row NOT_RUN, not PASS. Synthetic fixture events are not proof of live delivery.
+- [ ] AC-06 / AC-07: selected native route, deletion/ancestor movement during check via T5 fixture; live permitted route/root changes and legal different-directory Child marker, no unrelated roots/projects, unknown directory behavior; no path disclosure, no Workspace identity claim. If multi-worktree setup unapproved, unit only, associated live row NOT_RUN.
+- [ ] AC-08: 24/40 cols, resize/fullscreen, focus, close/input/Dialog/Composer/unload. Explicitly select an authorized isolated existing Terminal, open Graph, confirm right pane switches and Host clears and persists null terminal selection, PTY remains intact; close Graph and reopen without user Terminal selection, confirm selection remains null, not auto-restored. Explicitly reselect Terminal (Host may close Graph), then explicitly open Graph again, confirm same effect. Check persisted selection through approved isolated Host evidence (read-only inspection of isolated Host storage by the acceptance operator if explicitly approved, never plugin writes or private API); if evidence unavailable record affected runtime subcheck NOT_RUN/BLOCKED, not PASS. No unauthorized Terminal creation/execution, production state or arbitrary restore.
+- [ ] AC-09: vanilla required. Additive contract and permitted isolated coexistence with Justice/Freedom/compact/Herdr external plugin, native Composer/input and PTY intact, no automated other panel interference. Missing combinations NOT_RUN; do not install them unapproved or require Herdr.
+- [ ] AC-10: read spy/static allowlist no prompt/create/update/remove/tool execution, no plugin FS/storage/external HTTP/process, no extra LLM requests in permitted observation. Host-only persisted UI selection is the narrow approved exception, not proof of plugin write; check it separately with AC-08 evidence and verify PTY and Session/Task data intact (approved synthetic test/observation). No raw real data, secret or traces in evidence, only counts/classifications. Unavailable runtime observation NOT_RUN.
+- [ ] Record each AC's unit/static/runtime PASS/FAIL/BLOCKED/NOT_RUN and optional Job/combination subresults; Host/package/commit and local loader identity, permissions and residual risks. Human input breakage, serious misattribution, secret leak or execution API invocation => fail-close affected capability and return to Owner. Do not claim runtime verified when core required runtime evidence absent.
+- [ ] Final npm test, npm run typecheck, npm pack --dry-run --ignore-scripts, only approved operations; record results, no publish or independent review.
 
 ## Completion matrix
 
 | Spec/AC | Task | Evidence |
 |---|---|---|
-| AC-01 | 0,1,5,6 | gate + typecheck + live |
+| AC-01 | 0,1,5,6 | identity/deployment, setup guard fixture, published typecheck, loader + live |
 | AC-02 | 5,6 | additive slots + live |
-| AC-03,07 | 2,3,4,6 | scoped fixtures + live |
-| AC-04,05 | 3,4,6 | fake clock/events + live |
-| AC-06 | 3,4,5,6 | guard + live |
-| AC-08 | 4,5,6 | width/key + live |
+| AC-03 / AC-07 | 2,3,4,6 | scoped and location fixtures + live |
+| AC-04 / AC-05 | 3,4,6 | fake clock/events, run/revert/optional Job fixtures + permitted live |
+| AC-06 | 3,4,5,6 | revision token/final router guard + live |
+| AC-08 | 4,5,6 | width/key + Terminal UI/persistence evidence |
 | AC-09 | 5,6 | additive + permitted coexistence |
-| AC-10 | 2,3,5,6 | spy/allowlist + runtime observation |
-| Future DAG | 1,4 | session-parent の意味保持。DAG未実装 |
+| AC-10 | 2,3,5,6 | spy/allowlist + runtime observation with Host UI exception separately verified |
+| Future DAG | 1,4 | preserve session-parent meaning, DAG not implemented |
 
-## 完了と停止
+## Remediation traceability (documentation only)
 
-本計画作成時は全Task NOT_STARTED。今回の完了条件は設計書と計画書の作成・相互整合確認のみ。次工程を開始しない。
+| Finding | Task/contract change |
+|---|---|
+| SRG-001 | Exact deployment and public local package loader (T0/T1/T5/T6), conditional setup gate, optional API |
+| SRG-002 | Owner-approved Host UI persistence; contract spy and selected Terminal open/close/reopen/reselect evidence (T5/T6) |
+| SRG-003 | membershipRevision/token and final synchronous guard, target/ancestor race fixtures (T3/T5) |
+| SRG-004 | explicit ActivityEvidence and runRevision, A/B missed/witnessed start fixtures (T3/T4/T6) |
+| SRG-005 | event/boundaryRevision invalidation, coherent post-event transcript required (T3/T6) |
+| SRG-006 | public directory-only relation, explicit membership and label fixtures (T2/T4/T6) |
+| SRG-007 | positive cached Job only, unknown absence, terminal invalidation and independent optional subcheck (T3/T4/T6) |
+| SRG-008 | English canonical Spec; derived execution plan, no additional normative documents |
 
-承認後も実機許可無しならTask5の静的結果までで停止しTask6はNOT_RUN。受入結果の非実施・失敗・未知を混同しない。重大でない未確認は限定前進またはBacklog、独立レビュー/是正循環を自動実行しない。Release/公開/Rollout/Issue操作は別承認。実装段階の結果は達成事項、検証、残余リスク、未承認事項、最小の次の選択肢を記録して停止。
+## Completion and stop
+
+All Tasks NOT_STARTED. Here only the approved document remediation is complete. Implementation readiness still awaits Owner approval and applicable Task 0 prerequisites; no actual compile, test, package, load, runtime or acceptance executed. A plan is not a GO.
+
+After future implementation approval, stop at T5 static results if runtime not authorized and leave T6 NOT_RUN. Do not confuse missing evidence with failure or pass. Noncritical unknowns may be backlog or limited progress with Owner decision; no automatic independent review/correction cycle. Release/publication/rollout/Issue operations separately authorized. Report achieved outputs, evidence, residual risks, unapproved items and smallest practical next choice; stop.
 
 ```yaml
-overall_result: PLAN_READY
+overall_result: DOCUMENT_REMEDIATED
+implementation_readiness: OWNER_APPROVAL_AND_TASK_0_PENDING
+runtime_verification: NOT_RUN
 checkpoint: HUMAN_OWNER_IMPLEMENTATION_DECISION
 stop_here: true
 next_task_started: false

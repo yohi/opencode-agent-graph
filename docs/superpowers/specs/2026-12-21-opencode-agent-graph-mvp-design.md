@@ -1,74 +1,85 @@
-# OpenCode Native Agent Graph — MVP 基本設計書
+# OpenCode Native Agent Graph — MVP Design Specification
 
-- 策定日: 2026-12-21 (JST)
+- Date: 2026-12-21 (JST)
 - Repository: `yohi/opencode-agent-graph`
-- 策定時 master: `84f0887737efc8f79b32d164ca7fd121902b26d4` (Initial commit、LICENSE のみ)
-- 対象 Host: OpenCode **2.5.1** / `d98c6c183c72d0f9aa66108721b2a27c04936df2`
-- 対象リリース: 0.1.0（目標。公開承認とは別）
-- 状態: PROPOSED_FOR_IMPLEMENTATION / Native Panel 中心案採択済み、実装未承認
-- 配置予定: `docs/superpowers/specs/2026-12-21-opencode-agent-graph-mvp-design.md`
-- 対応計画: `docs/superpowers/plans/2026-12-21-opencode-agent-graph-mvp.md`
+- Original master: `84f0887737efc8f79b32d164ca7fd121902b26d4` (initial commit, LICENSE only)
+- Remediation baseline: `feature/native-panel-mvp` at `804d7e6bf24764ebcdea34dae7a98bab9ee8a1af`; original design blob `187398f2724f7035985959606d09f1090c19bd38`
+- Host: OpenCode 2.5.1 TypeScript/Solid/OpenTUI TUI with a local OpenCode 2.5.1 server, upstream `d98c6c183c72d0f9aa66108721b2a27c04936df2`
+- Target release: 0.1.0 (goal, not release authorization)
+- Status: DOCUMENT_REMEDIATED / IMPLEMENTATION_NOT_APPROVED / RUNTIME_NOT_VERIFIED
+- Canonical normative MVP specification (English only): `docs/superpowers/specs/2026-12-21-opencode-agent-graph-mvp-design.md`
+- Companion execution plan: [2026-12-21-opencode-agent-graph-mvp.md](../plans/2026-12-21-opencode-agent-graph-mvp.md). The plan derives its requirements from this specification, not an independent normative source.
+- Owner decisions: Native Panel approach retained; SRG-001 A (TypeScript TUI/local same-version server only); SRG-002 A (explicit user-driven Host-standard UI persistence permitted); SRG-008 English canonical documents approved. SRG-001–008 document remediation only. Implementation, runtime, publication and repository write permissions are not granted.
 
-## 1. 目的・成功基準
+## 1. Goal and success criteria
 
-OpenCode の会話画面を離れず、同じ Root Session に属する Agent 群の親子関係、稼働状態、観測済みモデル、経過時間、Tool 活動を把握できる読み取り専用 TUI Plugin を提供する。Herdr の外部ペイン管理や既存の Native Subagents Tab の置換ではなく、観測のための同時表示を実現する。
+Provide a read-only TUI plugin that lets users observe the parent-child relationships, activity status, observed models, elapsed time and Tool activity of agents belonging to the same Root Session without leaving the OpenCode conversation. This is a concurrent observation view, not a replacement for Herdr pane management or the native Subagents Tab.
 
-第一段階の成果物は Session Graph（明示された親子関係の木）である。Task 間の実行依存関係を保持する正式な情報源が存在する場合のみ、後続リリースで Task DAG を描く。Session Tree の Edge を Task Dependency と呼ばない。
+The first deliverable is a Session Graph: a tree of explicit session-parent relationships. A future Task DAG requires an authoritative source of explicit task execution dependencies. Never call a session-parent edge a task dependency.
 
-### 範囲
+### Scope
 
-- `/agent-graph` と Sidebar Summary（追加スロット）から開ける Native Panel。
-- Root / Child / Grandchild の階層、選択、スクロール、Child への Native Route 遷移、Host によるリサイズ・全画面表示。
-- Agent、モデル（選択と観測の区別）、Running / Idle / Unknown、最後の実行結果、時間、Tool 名・状態。
-- 初期同期、Root 切替、再接続、削除、未取得、読み取り失敗での正確な劣化。
-- MIT の独立 OSS。Vanilla OpenCode で動作。Herdr、Justice、Freedom、tui-compact は必須でない。
+- Native Panel opened through `/agent-graph` and an additive Sidebar Summary (command/Palette entry is required; mouse action optional).
+- Root/Child/Grandchild hierarchy, selection, scrolling, native Session navigation, Host resize and fullscreen.
+- Agent, selected/current-observed/last-observed model, Running/Idle/Unknown, last execution outcome, time, Tool names and states; optional positive background Job observations.
+- Accurate degradation on initial synchronization, Root change, reconnection, deletion, missing reads and failures.
+- Independent MIT OSS running against the supported vanilla Host; no required Herdr, Justice, Freedom or tui-compact dependency.
 
-### 非目標
+### Non-goals
 
-Server Plugin、外部プロセス、外部 DB、独自ネットワークサービス、外部送信、独自状態永続化、LLM 追加呼び出し、Agent を起動・停止・再実行する機能、権限・設定変更、非公開 Renderer Tree 操作、Session/Task の書き込み、Task Scheduler、推測による DAG、ストール確定判定、別 Route、独自 Dialog は MVP 対象外。別 Route と Dialog は公開 API 上可能だが Native Panel で足りるため延期。
+Server plugin, external process/database/network service or transmission, plugin-owned persistence, extra LLM calls, agent launch/stop/retry, permission/configuration change, private renderer manipulation, Session/Task writes, task scheduler, inferred DAG, definitive stall detection, independent Route or custom Dialog. Public Route/Dialog APIs exist but are deferred because the Native Panel suffices. Host UI persistence expressly permitted in §3.2 is not plugin-owned persistence.
 
-## 2. 固定した技術根拠
+## 2. Pinned technical evidence and supported deployment
 
-OpenCode の固定 SHA に基づく静的調査であり、稼働実証とは区別する。
+The evidence below is a static source inspection at the pinned SHA, not evidence of runtime acceptance. The TypeScript TUI under `packages/tui` is the only target; the separate Rust TUI compatibility carrier, even at 2.5.1, has a different Panel path and lacks `data.job`. Rust, other versions, remote/attach or mixed-version server configurations are outside the MVP.
 
-| 根拠 | 確認事項 |
+| Evidence | Contract / observation |
 |---|---|
-| [公開 TUI Context](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/plugin/src/tui/context.ts) | data.on/listen, session.list/get/root/family/status/sync, message.list/get/sync, job.list（experimental）, ui.slot/panel/router/dialog, keymap.layer |
-| [Plugin 定義](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/plugin/src/tui/plugin.ts) | Plugin.define の setup/cleanup |
-| [Host API 実装](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/plugin/api.tsx) | Panel の open/close/current、Slot 登録解除、Keymap のライフサイクル |
-| [SessionFrame](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/component/session-frame.tsx) / [PanelHost](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/component/panel-host.tsx) | Panel/Terminal/Sidebar が右領域を共有、Host のフォーカス/サイズ/全画面制御 |
-| [Sidebar](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/routes/session/sidebar.tsx) | sidebar.content/footer の実際の描画 |
-| [Session schema](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/session.ts) | id/parentID/fork/projectID/location/agent/model/outcome/time |
-| [Message schema](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/session-message.ts) | assistant.agent/model/content/time、Tool 名・状態・時刻 |
-| [Session Events](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/session-event.ts) | 実行・Step/First token・Reasoning/Text・Tool・Retry イベント |
-| [Job schema](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/job.ts) | subagent の sessionID/childSessionID/status、更新は experimental |
-| [Client](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/client/src/promise/generated/client.ts) | session.get/list({parentID,limit,cursor}) / active() は GET、list はページと cursor を返す |
-| [Solid Data Store](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/client/src/solid/data.ts) | family は読み込み済み Index。status の既定値は idle。active() のキーから稼働中集合を構成。イベントによる同期競合対処 |
-| [Native SubagentsTab](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/routes/session/composer/subagents-tab.tsx) | sessionFamily、status、子孫 Job、選択・遷移の既存機能 |
-| [公開ドキュメント](https://opencode.ai/docs/build/plugins/cli/) | TUI Plugin の公式入口。更新され得るため固定 SHA を優先 |
+| [Public TUI Context](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/plugin/src/tui/context.ts) | data.on/listen, session list/get/root/family/status/sync, message list/get/sync, experimental job.list, slot/panel/router/dialog, keymap.layer, app.version |
+| [Plugin definition](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/plugin/src/tui/plugin.ts) | Plugin.define setup/cleanup |
+| [Host API](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/plugin/api.tsx) | Panel open/close/current, slot unregister, keymap lifecycle |
+| [SessionFrame](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/component/session-frame.tsx) / [PanelHost](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/component/panel-host.tsx) / [Terminal selection](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/context/session-terminals.tsx) | Shared right pane, Host focus/size/fullscreen, persisted terminal selection clearing |
+| [Sidebar](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/routes/session/sidebar.tsx) | sidebar.content/footer rendering |
+| [Session schema](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/session.ts) / [Location schema](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/location.ts) / [Session protocol](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/protocol/src/groups/session.ts) | id/parentID/fork/projectID/location/agent/model/outcome/time; public location omits workspaceID |
+| [Message schema](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/session-message.ts) | assistant agent/model/content/time, Tool name/state/time |
+| [Session events](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/session-event.ts) | execution, step/first token, reasoning/text, Tool, retry and revert events |
+| [Job schema](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/schema/src/job.ts) | subagent sessionID/childSessionID/status; experimental |
+| [Client](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/client/src/promise/generated/client.ts) / [Active handler](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/server/src/handlers/session.ts#L191-L198) | GET session.get/list(parentID,limit,cursor)/active; active IDs do not identify executions |
+| [Solid Data Store](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/client/src/solid/data.ts) | cached family, default idle, event/snapshot races, revert truncation, job list is cached and empty does not prove synchronized |
+| [Native SubagentsTab](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/routes/session/composer/subagents-tab.tsx) | session family, status, descendant jobs, selection/navigation |
+| [Rust compatibility carrier](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/cli-rs/crates/plugin/src/pipe/compat/v2.ts) | separate implementation, not evidence of TypeScript parity |
+| [TUI plugin discovery](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/plugin/discovery.ts), [TUI loader](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/plugin/context.tsx), [Host.resolve](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/plugin/src/host.ts), [configuration](https://github.com/anomalyco/opencode/blob/d98c6c183c72d0f9aa66108721b2a27c04936df2/packages/tui/src/config/index.tsx) | explicit local package target in TUI plugins array resolves ./tui via package exports, imports default Plugin definition, then setup |
+| [Official plugin docs](https://opencode.ai/docs/build/plugins/cli/) | public entry point; pinned source takes precedence over changing docs |
 
-参考 OSS（依存ライブラリにしない）:
+Reference OSS (not runtime dependencies):
+- [opencode-tui-compact/tui.tsx](https://github.com/yohi/opencode-tui-compact/blob/fd7e48d0ab20dc57b2b456932dd286ac855f56bf/tui.tsx): additive slots and status precedent; 2.5.1 typecheck record, not runtime acceptance; no private renderer modifications.
+- [herdr-opencode-child-panes/v2-events.ts](https://github.com/yohi/herdr-opencode-child-panes/blob/e5a1aa0a509456078ab692d55d03f0f65bedf3cc/src/v2-events.ts): V2 event identification; do not copy pane idle normalization that loses outcome.
+- [Justice/dependency-analyzer.ts](https://github.com/yohi/justice/blob/ea9b66a637aba9c641333ebb982be0c7ce51544b/src/core/dependency-analyzer.ts): explicit dependency analysis example; no verified public runtime DAG contract.
+- [Freedom/native.ts](https://github.com/yohi/freedom/blob/b4c7e636ab68d4365fb3e23d8eda27a4f22533f7/src/native.ts): native agents/sessions; registration and permission features unnecessary.
+- [omo-herdr-dag/model.mjs](https://github.com/jc01rho/omo-herdr-dag/blob/69f90a23bd3e01c39fbf092d56fa7ce984bd478a/src/model.mjs) / [render.mjs](https://github.com/jc01rho/omo-herdr-dag/blob/69f90a23bd3e01c39fbf092d56fa7ce984bd478a/src/render.mjs): MIT layout/character-width reference. No Senpi monkey patch, Herdr CLI or JSON snapshot; implement a small original tree flattening algorithm. Retain copyright/license if later copying code.
 
-- [opencode-tui-compact/tui.tsx](https://github.com/yohi/opencode-tui-compact/blob/fd7e48d0ab20dc57b2b456932dd286ac855f56bf/tui.tsx): 公開 Slot と状態表示の先例。2.5.1 の型検査記録あり、実機受入未実施。内部 Renderer 改変は採用しない。
-- [herdr-opencode-child-panes/v2-events.ts](https://github.com/yohi/herdr-opencode-child-panes/blob/e5a1aa0a509456078ab692d55d03f0f65bedf3cc/src/v2-events.ts): V2 イベント識別。Pane 用の idle 正規化は実行結果を失うため移植しない。
-- [Justice/dependency-analyzer.ts](https://github.com/yohi/justice/blob/ea9b66a637aba9c641333ebb982be0c7ce51544b/src/core/dependency-analyzer.ts): 明示依存の解析例。公開実行時 DAG 契約は未確認。
-- [Freedom/native.ts](https://github.com/yohi/freedom/blob/b4c7e636ab68d4365fb3e23d8eda27a4f22533f7/src/native.ts): Native Agent/Session。固有登録・権限機能は不要。
-- [omo-herdr-dag/model.mjs](https://github.com/jc01rho/omo-herdr-dag/blob/69f90a23bd3e01c39fbf092d56fa7ce984bd478a/src/model.mjs) / [render.mjs](https://github.com/jc01rho/omo-herdr-dag/blob/69f90a23bd3e01c39fbf092d56fa7ce984bd478a/src/render.mjs): DAG 階層計算・文字幅処理の参考。MIT。Senpi monkey patch、Herdr CLI、JSON snapshot は不採用。MVP は独自の小さな Tree flatten を実装しコードコピーしない。後日コピーするなら著作権・ライセンス保持。
+### 2.1 Host identity and loader gate (SRG-001)
 
-## 3. UI と操作契約
+The deployment gate must independently establish the actual TypeScript executable identity and the same-version local server it starts/uses (provenance, version, launch configuration, isolation and connection evidence). A version string alone is insufficient; no reliable public runtime flavor discriminator is established. The supported configuration is a deployment prerequisite, not a claim that the plugin detects every unsupported carrier. Do not install/enable it on an unverified configuration. If identity or requisite connection evidence cannot be established, mark BLOCKED. Do not probe private process/environment/renderer state.
+
+Use the normal TypeScript TUI local package loader for pre-publication acceptance: in an isolated TUI configuration, set `plugins` to an array containing the absolute local package directory (or its file URL). The directory has the named package manifest with only the `./tui` export to `./src/tui.tsx`. The Host resolves and imports the default V2 Plugin definition; verify loader outcome separately from setup and successful UI registration using the Host plugin status and permitted observations. No registry publish, server plugin registration, or private loader bypass. This path is statically supported; the exact packaged executable, configuration location and actual loading are not yet verified.
+
+After setup is reached, check exact `context.app.version` and required public API shape before any graph reads, slot/keymap registrations or timers. Required: client session get/list/active, data event subscription, data session message list/sync, slot, panel open/close/current, router current/navigate and keymap layer, plus required public view/panel input contracts as applicable. Missing required capabilities: no-op, optional single toast if supported; report BLOCKED for target Host. Optional job.list does not gate the core. On incompatible version or missing mandatory capabilities, setup must not start graph work. No import-time side effects; incompatible loaders may reject the module before setup, so the no-op guarantee is conditional on setup being reached. Do not claim that all incompatible binaries can load or that capability checks prove carrier identity. Reconnect only within the verified same-version local deployment; if its prerequisite is no longer established, stop observation until verified. No automatic fallback to another Host or private API.
+
+## 3. UI and interaction contract
 
 ### 3.1 Sidebar
 
-`ui.slot` の `append: "sidebar.content"` に小さな Summary を追加。既存 Slot/Composer を replace しない。Root Family の Running / Idle / Unknown の人数、取得状態（Loading / Partial / Stale）、Graph を開く案内を表示。Panel を非表示でも Sidebar がマウントされている間だけ軽量な観測を継続する。Graph ボタン相当の Mouse 操作は任意、起動手段は slash/Palette を必須にする。Sidebar 非表示・狭幅の場合でもコマンドが使える。
+Append a compact Summary to `sidebar.content` via ui.slot; never replace existing slots or Composer. Show scoped Running/Idle/Unknown counts, Loading/Partial/Stale and the graph opening hint. Observe lightly only while Sidebar or Panel is mounted, with shared state. Mouse opening optional, slash/Palette required even when Sidebar is hidden or narrow.
 
 ### 3.2 Native Panel
 
-`ui.slot({ append: "session.panel", render })` と `ui.panel.open("opencode-agent-graph.session-tree", { presentation: "panel" })` を組み合わせる。固有の Panel 名だけ描画し、他 Plugin の Panel 名には何も描画しない。開くコマンド ID は `opencode-agent-graph.open`、slash 名は `agent-graph`。登録は `keymap.layer`（mode/target/enable の公開契約）で行う。Home/非 Session Route では無効、Root/Child Session では現在の明示 Root を対象とする。起動は人間の明示操作のみ。Panel open が false なら通知して停止。
+Use `ui.slot({append:"session.panel", render})` with `ui.panel.open("opencode-agent-graph.session-tree",{presentation:"panel"})`. Render only the plugin's panel name. Command ID `opencode-agent-graph.open`, slash `agent-graph`, palette enabled, registered through public keymap.layer. Disabled outside Session routes. Root or Child route targets its verified Root. Explicit human opening only; false return produces a notice and stops.
 
 ```text
 OpenCode session                     │ Agent Graph / Session Tree
                                      │ 2 running · 1 idle · 1 unknown
-  [会話・入力領域]                   │ Snapshot: partial
+  [conversation / input]             │ Snapshot: partial
                                      │ ● Root  Kimi K2.7 Code [observed]
                                      │ ├─ ● Child A  GLM 5.3 Flash
                                      │ │    Running 42s · tool: edit
@@ -78,21 +89,21 @@ OpenCode session                     │ Agent Graph / Session Tree
                                      │      └─ ● Grandchild
                                      │ ↑↓ select · Enter session · f full
 ```
+Illustration only, not live data or a screenshot.
 
-（例示。実データ・画面キャプチャではない。）
+- Vertical tree with Unicode connectors and ASCII fallback; no overflow into adjacent columns, even with deep nodes. Sort by creation ascending, missing creation last, ID ascending as tie breaker; IDs are internal keys.
+- Preserve selection by session ID through refresh/reorder; if removed, fall back to Root or first available node without navigating on the same event.
+- Up/down, Enter native `ui.router.navigate({type:"session",sessionID})`, and f fullscreen only with own PanelInput.focused and the proper key target/focus; respect Host Escape/close, do not steal Dialog or input focus. Recheck existence and current Scope immediately before navigation, using the invalidation contract in §4.1. No navigation on failed or obsolete reads.
+- Follow Host width/presentation, scrollbar and resize. Below 40 columns prioritize Agent and Status; below 24 show summary only. Handle Japanese, combining characters, wide cells and safe truncation. Directory difference/unknown indicator is required on node rows when width permits; retain it in the full detail layout. No private Renderable tree writes.
+- Sidebar, Terminal and Panel share an exclusive right region. Their simultaneous independent display and automatic restoration are not promised. Never automatically open/close other plugins' panels. No custom Dialog; panel status and explicit toast for failure.
 
-- デフォルトは縦方向の Tree（Unicode 接続線 + ASCII fallback）。階層が深くても折返しや切詰めで隣の列へ侵入しない。Node の表示順は created 昇順、同値は ID 昇順、ID は内部キーとして使う。
-- 選択は session ID で保持し、更新時に別 Agent へ誤移動しない。消失時は Root または先頭の利用可能ノードに戻り、同じキーイベントで遷移しない。
-- Panel focus 中のみ上下移動、Enter による `ui.router.navigate({type:"session",sessionID})`、f による `toggleFullscreen()` を有効にする。Host の Escape/close を尊重し衝突しない。PanelInput.focused と target の両方でキーを限定し、Dialog や入力欄で奪わない。遷移前に対象の現在の検証済み Family 帰属・存在を再確認し、読取失敗時は遷移を拒否する。
-- Host の幅・presentation に追従する。狭い時（40 columns 未満）は Agent と状態を優先し、24 未満はサマリーのみ。Unicode/Japanese/結合文字/全角幅を安全に処理。Host の scrollbar/resize を使い、直接 Renderable の内部ツリーを書き換えない。
-- Host の右領域は Sidebar/Terminal/Panel の排他的切替である。三者の同時独立表示や自動的な復元を保証しない。他 Plugin の Panel を自動的に開閉しない。
-- 独自 Dialog は不要。パネル内のステータス・明示的な toast で失敗を通知する。
+**Owner-approved Host UI persistence (SRG-002):** explicit human graph opening may clear the current Terminal selection as part of the native Host's panel switch, and the Host persists null in its session-terminal-selection store. This is an allowed client UI preference effect, not a Session/Task write or a plugin storage operation. The plugin must not call terminal selection APIs, patch storage, stop or alter PTYs, restore a previous selection, or open/close another plugin's panel by automation. Native selection of a Terminal may close the Graph according to Host behavior. With a selected Terminal, opening Graph is expected to replace the right pane and clear/persist selection; closing Graph leaves selection cleared unless the user independently selects a Terminal; reopening Graph without a new Terminal selection leaves it cleared; after a new explicit Terminal selection, another explicit Graph open may clear it again. Existing terminal process and session data must remain intact. Fullscreen/selection/navigation are allowed only as human-driven native UI operations; ownership-checked cleanup may close only this plugin's Panel. Acceptance must check the UI and saved selection using approved isolated evidence, not merely a ReadPort spy; no private storage writes by the plugin or unapproved observation of production state.
 
-## 4. アーキテクチャ
+## 4. Architecture
 
 ```mermaid
 flowchart TD
-  H[OpenCode 2.5.1 Host] --> A[Public TUI / Client Read Adapter]
+  H[OpenCode 2.5.1 TypeScript TUI] --> A[Public TUI / Client Read Adapter]
   A --> G[Scoped Session Graph Controller]
   G --> P[Pure projection / tree layout]
   P --> S[Sidebar Summary]
@@ -101,88 +112,110 @@ flowchart TD
   D[Future explicit DAG provider] -. future .-> G
 ```
 
-- Adapter: 公開 SDK 型を直接利用し、Host から取得した情報を必要最小限に射影。Runtime private API、SQLite、ログ・環境変数探索、直 HTTP は不要。
-- Controller: TUI Host ごとの単一メモリ状態。所有世代、 Root、読み取りの調停、イベント処理、発行。Sidebar と Panel は同一 Root の Controller を共有し、同時に二重収集しない。
-- Projection: 副作用のない Tree 構築・状態・モデル・時間の意味づけ。
-- View: SolidJS/OpenTUI、Host theme、公開 slot/keymap/panel/router のみ。
-- UI Plugin 単体で動作。パッケージの公開入口は `./tui`。Plugin ID `opencode-agent-graph`、候補 npm 名 `@yohi/opencode-agent-graph`（配布 Registry はリリース時に Owner 判断）。
+- Adapter: published SDK types and minimal projections; no private API, SQLite, logs/environment discovery or direct HTTP.
+- Controller: one in-memory state per TUI Host, owning generation, Root, read coordination, lifecycle/revert/structure invalidation and publishing. Sidebar and Panel share one controller and never collect twice for the same Root.
+- Projection: pure functions for Tree, state, model and elapsed semantics.
+- View: SolidJS/OpenTUI with Host theme and public slot/keymap/panel/router.
+- UI-only plugin, `./tui` export, Plugin ID opencode-agent-graph, candidate npm name @yohi/opencode-agent-graph (registry choice by Owner at release).
 
-### 4.1 Scope と完全性
+### 4.1 Scope, completeness, and navigation invalidation
 
-現在 Route の sessionID を `client.session.get` で取得し親を辿る。ID 一致、親経路の存在、同じ projectID、循環なしを検証する。Root は parentID の無い Session。fork は別関係であり parentID の代わりに使わない。Root が確定できなければ Unknown/Scope unavailable を表示して停止し、以前の Root を流用しない。
+Resolve current route sessionID through client.session.get, traverse parents, verify requested ID, complete parent chain, common projectID and no cycle. Root has no parentID; fork is a distinct relation, never a substitute. If Root cannot be resolved, Unknown/Scope unavailable, no previous Root reuse.
 
-Root から `client.session.list({ parentID, limit:50 })`、続きは `cursor` を用いて BFS。返された各 child の parentID と projectID を検証する。重複 ID、循環、矛盾、失敗したページは Partial。親の不明な子を Root の直下へ勝手に結ばない。異なる Worktree のノードは明示された同一 Project の親経路が確認された正当な Child の場合のみ含め、cross-location と表示する（同一 directory という理由だけでは所属認定しない）。Root 外/別 project のノードを表示しない。
+BFS from Root via client.session.list({parentID,limit:50}) and public continuation cursor. Verify each returned child's explicit parentID and projectID; duplicate/cycle/inconsistent or failed page yields Partial. Exclude unverified edges/nodes; never attach orphans to Root by guess. Root/Project membership depends only on verified explicit parent chain, not location equality. No unrelated root/project nodes.
 
-取得済み ID を再確認できる範囲で Native `data.session.get/family/list` を補助として利用可能だが、キャッシュだけを完全な Family と見なさない。ページ完了後にだけ Complete とする。Complete はその取得世代の範囲であり、一貫した全サーバースナップショットを保証しない。途中で既知の構造変更イベントが到達したら Partial とし再取得する。取得結果として membership と状態の整合性を分けて管理する。
+The public get/list response carries Location.PublicRef.directory, not workspaceID. Compare valid public directory identifiers internally (no filesystem access, realpath or new workspace lookup). `locationRelation` = different-directory / same-directory / unknown relative to Root. A different directory on a verified child is allowed and labeled cross-location; same directory does not establish same Workspace/Worktree, and unknown/missing/uncomparable directory does not imply equality. No Workspace identity claim, directory/path exposure or parent inference. Label difference or unknown on node display (full-width detail at minimum, compact marker when room allows; summary-only width is exempt). Test same-directory unrelated Root exclusion independently of location label.
 
-### 4.2 実行状態
+Native cached session.get/family/list may supplement already validated IDs, not prove full Family. Complete only after all pages of the current generation; not an atomic global server snapshot. Structure changes during acquisition make it Partial and trigger bounded refresh. Maintain membership and activity freshness separately.
 
-| 表示 | 根拠・条件 |
+**Navigation (SRG-003):** Controller holds a monotonic membershipRevision in each generation. On any observed structure event affecting a known member, candidate parent or ancestor, or an ambiguous event affecting the current verified chain, invalidate navigation synchronously before debounce or new publishing. A conflicting membership refresh also invalidates; unrelated proven-outside-scope events do not. A request snapshots generation/root, revision and target, then reads target and every ancestor with ID/project/parent checks and deadlines (§6). Compare revision throughout and at completion; return a token only if the path still belongs to the verified Scope. Unknown or failed read, deletion/move, changed generation/revision or missing chain rejects. The UI captures selected ID, route, focus and visible lease, awaits the token, verifies all still match, then checks token validity synchronously immediately before router.navigate with no await between final check and call. A deletion or move observed after target GET but before ancestor GET, or after token issuance before navigation, must suppress the call. This is an observed-invalidation guard, not atomic existence/navigation; an unobserved server change remains a residual race.
+
+### 4.2 Execution state, evidence and background Job
+
+| Display | Evidence and conditions |
 |---|---|
-| Running | 新鮮な `client.session.active()` のキーに本人 ID がある、または同じ世代のより新しい execution.started |
-| Idle | 新鮮に取得できた active 集合に本人 ID がない、または整合した terminal event |
-| Unknown | active 取得未完了/失敗/期限切れ、帰属未確定、shutdown 等で状態に矛盾 |
-| Last succeeded/failed/interrupted | SessionInfo.outcome と time.idle、または対応する terminal event。現在の Running と独立 |
-| elapsed | Running なら確認済み time.busy または開始イベント時刻から現在まで。Idle の前回時間は busy/idle が整合するときだけ差分 |
-| background activity | `data.job.list(rootID)` の running job、scope 内の owner/child に限り補助表示（experimental）。親本人が Running とは限らない |
+| Running | fresh active() set contains this ID or a newer coherent execution.started within the current generation |
+| Idle | fresh active set excludes ID or coherent terminal event |
+| Unknown | no fresh active evidence, unresolved scope, failure/TTL, ordering conflict or shutdown |
+| Last succeeded/failed/interrupted | coherent SessionInfo.outcome and time.idle or matching terminal event; separate from current running |
+| Elapsed | current only with valid current execution-start evidence; previous duration only if start/end are demonstrably paired; otherwise unknown |
+| Background activity (optional) | positive cached running job observation for a verified in-scope owner/child; explicitly cache-observed, not proof of complete job state |
 
-`data.session.status` は未登録でも idle を返すため単独の確定根拠にしない。unknown を completed/idle に変換しない。Idle と Completed を同義にしない。Running/Idle は現在の Session loop の状態であり、子孫の稼働は別集計。Background Job が未知でも稼働していないと断言しない。
+Never use the default idle of data.session.status as sole evidence. Unknown is not idle/completed; Idle is not Completed. Status is the session loop, not descendant activity. Intersect the raw active set with verified Scope and discard the raw set. Subscribe before initial/reconnect reads; newer lifecycle events must win over obsolete snapshots. Inconsistent ordering/timestamps => Unknown and bounded re-read. Shutdown alone is not success.
 
-Active API の生結果は保存せず、現在の検証済み Scope だけに交差させる。イベントは Session ID と現 Scope の照合後に適用。初回/再接続で購読を先に開始し、snapshot の取得中に来た lifecycle event が古い snapshot に上書きされないようにする。イベントの順序・時刻が不明なときは Unknown にして再取得。shutdown interruption は完了の証拠としない。job API は利用不能なら unknown/非表示にする。
+**Execution evidence (SRG-004):** The Controller, not the pure projector, owns per-session ActivityEvidence: status, freshness, monotonic runRevision, optional currentStart (timestamp and provenance), lastOutcome/lastEnd and optional proven paired previousStart. Increment/invalidate on coherent new start, terminal, shutdown, reconnect, changed active state, conflicting timing or lost observation continuity (failure/TTL). A new start discards previous current model/Tool/timing evidence immediately. A fresh active set identifies running IDs only; it cannot identify a run or prove uninterrupted continuity. A transition to Running without a witnessed start yields unknown currentStart, even if an older SessionRecord.busyAt remains. Do not carry an old run across an active poll merely because the ID remains running. In particular, on each new active-only observation with no contemporaneous attributable start evidence, invalidate previous currentStart/current projections rather than asserting a continuous run. A new in-generation execution.started with a valid timestamp is a positive start anchor; accept event/model/Tool observations only when attributable to that anchor by time and order. An authoritative session.get may corroborate an anchor; time.busy alone (including a newer value) is not a current-run identity. If run identity/order cannot be established, degrade current fields, keep only independently verified last observations or selected model. The last completed outcome/end is independent; do not pair previous idle with a new busy. Terminal pairing requires coherent start and end of that run. Do not imply perfect detection of an unobserved A-to-B transition.
 
-### 4.3 モデル・Tool
+**Background Job (SRG-007):** data.job.list is experimental and may return an empty array before synchronization; public Context exposes no job sync/freshness guarantee. No additional endpoint or private sync. Only positive, validated cache observations with running status and owner and (if provided) child in Scope may be displayed as cache-observed, never confirmed current session running. Empty/missing/throw, invalid scope, stale/uncertain cache or terminal/deletion events yield unknown/hidden, never zero confirmed. Re-read the bounded current Root cache on acquisition, existing active tick and relevant job events when publicly available; discard job projection on terminal/removal, disconnect, generation or scope change and do not revive invalidated entries from an older cache. Reaccept only fresh positive evidence (coherent new/update event or changed validated cache record); no polling or requests beyond existing budgets. No full job history. If signals are absent or freshness cannot be established, hide. AC-04 separates mandatory state/metadata from this optional capability; absence of Job evidence is NOT_RUN/BLOCKED for the optional runtime observation (as applicable), not a core failure or proof of zero jobs.
 
-- 選択モデル: SessionInfo.model（設定/選択された値）。観測モデル: 同一 Session の現在実行の assistant.model または step.started.model。Root のモデルを Child に継承表示しない。直近の過去 Message は last observed と区別する。model/provider ID の実測値を表示し、推薦や推測はしない。
-- Tool: 同一 Session の assistant.content 中 type=tool の name/id/state/time、または一致する tool event。状態は streaming/running/completed/error。現在実行に属するものだけ current Tool とし、過去の running を持ち越さない。複数 Tool は running 数と代表名（最大3件）で表示。Tool 本文、input/output、reasoning/text は保持しない。
-- Message は `data.session.message.list(id)` / `sync(id)` を使用。Cache が空/evicted の場合は必要な現在選択ノードから補完し、なお不明なら明示する。公開 API で完全な過去履歴を保証しないため Tool 総数は MVP 対象外。
-- Native events の Step 開始・First token・Text/Reasoning・Tool・Retry は将来の活動分類に利用可能。MVP では Tool 状態と Running を必須とし、細かな Thinking/Responding/Waiting は後続拡張とする。
-- Agent 名は Native agent フィールドを優先。タイトル正規表現による推定はしない。
+### 4.3 Models, Tools and Revert
 
-## 5. データモデルと将来の DAG
+- Selected model = SessionInfo.model. Current observed model = same-session assistant.model or step.started.model attributable to verified current execution evidence; past validated assistant model = last-observed, not actual current. Never inherit Root model or infer from titles; show provider/model IDs without recommendation.
+- Tool projection uses same-session assistant.content type=tool name/id/state/time or matching event, streaming/running/completed/error. Current only if valid execution evidence and boundary permits. Never carry previous running tools; show current running count and up to three representative names only when current attribution is established, otherwise unknown. No tool body, input/output, reasoning/text. Elapsed and model/tool absence are explicit Unknown, not zero or confirmed idle.
+- Use data.session.message.list/sync, prioritize selected node when missing or evicted. No full history guarantee; total historical Tool counts excluded. Step/first token/reasoning/text/Tool/retry metadata may support future richer activity classification; Thinking/Responding/Waiting are deferred. Native agent field preferred, no title regex.
+- **Revert (SRG-005):** Adapter projects session.revert.staged/cleared/committed as explicit scoped invalidation events (with only necessary boundary IDs), and reads the current public Session revert boundary. Controller owns a monotonic boundaryRevision per session. On any of these events immediately increment revision, drop already published message-derived models and Tools (including last-observed) and ignore pre-event reads; do not wait for membership poll. On staged, require verified boundary position in current ordered transcript and project strictly before it; missing boundary hides all message-derived fields. On cleared, do not revive stored projections; revalidate no active boundary plus fresh ordered transcript. On committed, verify truncation at the event boundary with fresh post-event read/cache sync; if boundary or post-commit evidence is unavailable, remain unknown. Do not compare lexical message IDs to infer transcript order. A missing/stale boundary or uncertain cache invalidates; fresh reading requires current session boundary and synchronized transcript in the same boundaryRevision, with event-race checks and conservative rejection when public reads cannot establish coherence. Commit may require waiting for cache update; no stale restoration. Selected model and independent execution status may remain if separately valid. Future reads may publish only after validated boundary, generation, runRevision (for current fields) and boundaryRevision checks.
 
-論理型（実装は計画に沿う）。すべてメモリ内。表示用文字列を制御文字・ANSI/Bidi control から正規化。機密性のある title/description/location path は MVP では表示しない。
+## 5. Data model and future DAG
 
-| 型 | 主なフィールド |
+Logical types; the plan defines derived implementation signatures. All plugin state is memory-only. Sanitize displayed labels for control/ANSI/Bidi characters; never expose title/description/location path.
+
+| Type | Fields |
 |---|---|
-| Scope | generation, rootID, projectID, rootLocationKey（内部照合のみ） |
-| SessionNode | id, parentID?, agent?, selectedModel?, observedModel?, modelProvenance, currentStatus, lastOutcome?, createdAt?, busyAt?, idleAt?, toolSummary, crossLocation |
-| GraphEdge | kind = session-parent, from, to |
-| GraphSnapshot | scope?, nodes, edges, completeness, activityFreshness, observedAt?, reason? |
+| Scope | generation, rootID, projectID, rootLocationKey? (internal only) |
+| SessionRecord | id, parentID?, projectID, locationKey?, agent?, selectedModel?, createdAt?, busyAt?, idleAt?, lastOutcome?, revertMessageID? |
+| ActivityEvidence | status, freshness, runRevision, currentStart?, lastOutcome?, lastEnd?, pairedPreviousStart? |
+| SessionMessages | minimal assistant/tool projections, boundaryKnown, boundaryRevision, runRevision for current attribution |
+| GraphNode | id, parentID?, agent?, selectedModel?, observedModel?, modelProvenance, currentStatus, lastOutcome?, createdAt?, busyAt?, idleAt?, elapsedMs?, tools?, locationRelation |
+| GraphEdge | kind=session-parent, from, to |
+| GraphSnapshot | scope?, membershipRevision, nodes, edges, completeness, activityFreshness, observedAt?, reason?, backgroundRunningOwners? (positive only) |
+| NavigationToken | generation, rootID, membershipRevision, targetID |
 | TreeRow | id, depth, ancestorContinues, isLast, node |
 
-状態は membership と freshness の直積。completeness = loading/complete/partial/unavailable、activityFreshness = fresh/stale/unknown。表示は Unknown と Partial を隠さない。DAG 将来拡張はノードの namespace を session/task に分離し、別 kind=task-dependency と明示 origin/runID、計画と実行の correlation を持つ。明示的依存データが無ければ DAG tab を出さない。その時点で循環/未解決参照/ID 重複を検証し、invalid DAG は描画不可にする。MVP で Provider framework や DAG algorithm を先回り実装しない。
+Graph completeness = loading/complete/partial/unavailable; activityFreshness = fresh/stale/unknown. Do not hide Partial or Unknown. Optional current fields must distinguish unknown from a verified empty value. Raw record busy/idle timestamps are not current evidence by themselves.
 
-## 6. 取得上限・ライフサイクル・セキュリティ
+Future DAG: distinct session and task namespaces, separate kind=task-dependency, explicit origin/runID and plan/execution correlation. Without explicit dependency data there is no DAG tab. Validate cycles, unresolved references and duplicate IDs; invalid DAG is not rendered. No generic provider framework or DAG algorithm in MVP.
 
-次の数値は初期 MVP の設計値であり、実機測定に基づかない。安全に動作するための固定予算。
+## 6. Retrieval budgets, lifecycle and security
 
-- 最大 250 nodes（Root 含む）、depth 16（Root=0）、1 page 50、1 構造取得あたり最大 300 GET（root 祖先探索含む）、総時間上限 20秒、個別 read deadline 5秒。
-- Membership の定期更新 30秒、active poll 5秒、最後の成功から 15秒以上で stale。構造変更イベントは 250ms debounce。同期の同時実行は membership と active の各1、message sync は最大1。構造取得失敗の無限ループは禁止、次の定期 tick か人間の操作で再試行する。ページ cursor のループは終了して partial。
-- UI が非表示（Sidebar と Panel ともに unmounted）なら購読/タイマー停止。再表示で新世代を取得。Host の server.connected イベントで世代を更新し再同期。公開 TUI Context に接続状態 API が存在するとは仮定しない。切断を即時観測できない場合も read failure/TTL により stale にする。
-- Root/Route の変化・Plugin unload で旧世代の request を abort（Client API が signal を受ける箇所）、公開 cache sync は abort 非対応なので遅延完了を無視する。構造結果/active/Message 発行前に generation+rootID を確認。未完了の cache sync は並行実行せず、期限後は表示を Unknown にする。
-- エラー理由は固定の分類（READ_FAILED, TIMEOUT, SCOPE_UNAVAILABLE, LIMIT, CURSOR_LOOP, INCONSISTENT, UNSUPPORTED_HOST）。生レスポンス、prompt、Tool 引数、出力、URL、秘密情報をログ製品・ファイルへ記録しない。テスト証拠も合成 fixture/要約のみ。
-- Host の version は exact 2.5.1。未対応版は slot/keymap/read を開始せず no-op + 一度の短い通知（toast API が利用可能な場合）。同版でも公開境界の必要機能が無いなら登録しないか、任意機能だけ劣化。Fail-closed は表示・遷移の制限であり本来の OpenCode 実行は妨げない。
-- 依存: TypeScript / SolidJS / OpenTUI / OpenCode plugin/client。Host の runtime module resolution を利用、Solid/OpenTUI の別コピーを bundle しない。2.5.1 の刊行 package 型との整合は実装前に確認。前例の compact の 2.5.1 metadata は OpenTUI 0.9.13 / Solid 1.9.17 だが、それは本 Plugin の実機受入の証拠ではない。
+These are fixed initial design budgets, not measured performance.
+- Max 250 nodes including Root; depth 16 (Root=0); page 50; 300 GETs per membership acquisition including ancestors; total 20s, individual read deadline 5s. Navigation uses bounded parent chain, 20s total/5s each. Any extra boundary corroboration reads use the same bounded read coordination, selected-node only, no unbounded retries.
+- Membership periodic 30s, active poll 5s, stale at >=15s since last success; structure debounce 250ms. At most one membership, one active and one message synchronization in flight. Navigation/selected boundary reads must not overlap unboundedly (one pending navigation; selected-node corroboration serialized with message work). Stop cursor loops as Partial. Failure retries only next tick or explicit human refresh, no tight loop.
+- If both views unmounted: stop subscriptions/timers. Reacquire a new generation on display; server.connected starts new generation; do not assume a public connection-state API. Use failure/TTL to degrade if disconnect not immediately observable.
+- Route/Root change and unload abort previous generation requests where signals supported. Cache sync not abortable: ignore late results, never start parallel cache sync while old sync pending, degrade at deadline. Before publishing check generation/root, relevant membership/run/boundary revisions and validated scope. Revert and navigation invalidation occur immediately, before debounce.
+- Fixed reason categories: READ_FAILED, TIMEOUT, SCOPE_UNAVAILABLE, LIMIT, CURSOR_LOOP, INCONSISTENT, UNSUPPORTED_HOST. No raw responses, prompts, Tool arguments/results, URL/secret logging or file persistence. Test evidence synthetic fixtures or summaries only.
+- Host gate §2.1; no unsupported setup side effects. Fail-closed restricts graph display/navigation, not normal OpenCode execution.
+- TypeScript/SolidJS/OpenTUI/OpenCode plugin/client dependencies; Host module resolution, no extra bundled Solid/OpenTUI. Verify published 2.5.1 types before implementation; compact precedent OpenTUI 0.9.13/Solid 1.9.17 is not acceptance evidence.
+- Read-only means plugin reads and explicit human UI navigation/open/close/resize only, plus ownership-checked cleanup. Host-standard terminal selection persistence as described in §3.2 is allowed; no plugin-owned FS/storage/HTTP/process calls, execution APIs, config/permission changes, or secret persistence.
 
-## 7. 受入条件（AC）
+## 7. Acceptance criteria (AC)
 
-| ID | 必須確認 | 方法 |
+| ID | Required check | Method |
 |---|---|---|
-| AC-01 | OpenCode 2.5.1 で Plugin load、非対応版は no-op | exact published typecheck、隔離 Host |
-| AC-02 | Herdr 無しで /agent-graph が Panel を開く。Sidebar 追加を確認 | 実機 |
-| AC-03 | Root/Child/Grandchild、空 Tree、複数ページ、循環/欠損、上限時 Partial | Unit + 実機 |
-| AC-04 | Running/Idle/Unknown、Last outcome、選択/観測モデル、経過時間、Tool 状態・背景 Job 補助 | Fixture + 実行を伴う許可済み観測 |
-| AC-05 | 未取得、切断、失敗、TTL、snapshot/event 競合、shutdown で誤 Idle/Completed を出さない | Unit + 実機 |
-| AC-06 | 選択ノードへの遷移、削除/切替/旧選択時の拒否 | Unit + 実機 |
-| AC-07 | 別 Root/Project/Worktree の混入なし、明示された正当な cross-location は識別 | Unit + 実機（可能な範囲） |
-| AC-08 | Host resize/fullscreen、24/40 columns、フォーカス、閉じる、unload 後 cleanup | Unit + 実機 |
-| AC-09 | Vanilla / Justice / Freedom / compact / Herdr 外部 Plugin の共存を破壊しない | 公開 Slot の additive contract、許可済み隔離組合せの実機。未実施は NOT_RUN |
-| AC-10 | LLM・実行系 API・外部通信・機密保存なし | Read port spy、静的確認、隔離 Host の観測 |
+| AC-01 | Exact TypeScript TUI/local same-version 2.5.1 deployment; unpublished package loader resolves/imports, setup reached, mandatory capability gate succeeds. Unsupported version/missing required APIs no-op if setup reached; incompatible loader outcome separate. | published typecheck, unit gate, isolated Host |
+| AC-02 | Herdr-free /agent-graph opens Panel; additive Sidebar | live |
+| AC-03 | Root/Child/Grandchild, empty Tree, pagination, cycle/missing, budget Partial | unit + live |
+| AC-04 | Core: Running/Idle/Unknown, last outcome, selected/current/last model, elapsed, Tool state with attributable execution evidence and Unknown degradation. Optional: positive scoped background Job observations only; missing cache/API never zero and may be NOT_RUN/BLOCKED independently. | fixtures + authorized live observation |
+| AC-05 | Missing/disconnected/failure/TTL/snapshot-event race/shutdown; A-to-B run with witnessed/missing start, revert staged/cleared/committed and missing boundary; no false idle/completed/current or reverted projections | unit + live where authorized |
+| AC-06 | Selected native navigation, reject deleted/moved/switched/stale selection; invalidate during target/ancestor GET and just before navigate | unit + live |
+| AC-07 | No unrelated Root/Project/Worktree inclusion; explicit legitimate child with different public directory labeled cross-location, unknown directory not same; no Workspace claim or path disclosure | unit + live where possible |
+| AC-08 | resize/fullscreen, 24/40 cols, focus, close, unload cleanup; Terminal selected -> Graph opens and clears/persists selection, close/reopen leaves null until user selects Terminal; repeat after explicit reselection | unit + live isolated Host |
+| AC-09 | Vanilla/Justice/Freedom/compact/Herdr external plugin coexistence not broken; native Terminal process/input remain intact, no automated panel interference | additive contract, permitted isolated combinations; untested NOT_RUN |
+| AC-10 | No extra LLM, execution APIs, external communication or secret storage, no plugin persistence; verify allowed Host-only UI selection effect separately from read spy, no PTY/session data mutation | read spy, static allowlist, approved isolated UI and persisted-selection observation |
 
-**判定**: PASS/FAIL/BLOCKED/NOT_RUN を区別。Core AC-01〜08,10 の実機未確認部分は runtime verified と呼ばない。AC-09 の組合せは未確認を明記し、互換性を無条件に保証しない。最小の受入が満たされない場合は修正可能な範囲と影響を明示し Owner に戻す。未実施項目があるだけで追加の独立レビューを起動しない。
+Record PASS/FAIL/BLOCKED/NOT_RUN separately for unit/static/runtime and optional observations. Core AC-01–08,10 not runtime verified without required live evidence. AC-09 untested combinations explicitly unverified. Missing optional job evidence does not reduce core AC coverage. Failure to reach minimum acceptance returns to Owner with impact and feasible limited correction; no independent review loop solely because of an untested item.
 
-## 8. 残余リスク・判断
+## 8. Residual risks and decision
 
-静的 API 契約は成立。published package の loader、OpenTUI の実描画、Native Model の取得タイミング、イベント配信/キャッシュ同期、Terminal 幅でのフォーカス共存は実機未検証。Tree + Native Panel を最小の成果にし、DAG/詳細活動/永続化は追加の前提が揃った時点で判断する。
+Static evidence supports the scoped TypeScript API and local package path; actual executable/connection identity, published-type compilation, loader/setup, rendering/focus, model attribution, event/cache synchronization, persisted UI selection observation and isolated acceptance are NOT_VERIFIED. Public observations cannot make server existence and navigation atomic, guarantee delivery of every execution/revert event, distinguish all Workspaces or prove complete job state. Conservative degradation is mandatory. Deliver Tree + Native Panel first; future DAG, rich activity and persistence require separate decisions. Additional Host versions/flavors belong to the existing compatibility backlog, not this MVP.
 
-現在の許可範囲は文書作成のみ。GitHub 反映、Issue、ソース実装、依存インストール、実機起動、Commit/Push/Release、追加レビューは未承認。計画と設計の作成で終了し、HUMAN_OWNER_IMPLEMENTATION_DECISION に停止する。
+The only authorization for this revision is remediation of the two documents. No source implementation, install, GitHub write, issue action, Commit/Push/Release, live Host launch, additional review or automatic next Task. Implementation and runtime remain gated. Stop at HUMAN_OWNER_IMPLEMENTATION_DECISION.
+
+| Finding | Normative resolution |
+|---|---|
+| SRG-001 | §§2, 2.1, 6, AC-01 |
+| SRG-002 | §3.2, §6, AC-08/09/10 |
+| SRG-003 | §§3.2, 4.1, AC-06 |
+| SRG-004 | §§4.2–5, AC-04/05 |
+| SRG-005 | §§4.3–6, AC-04/05 |
+| SRG-006 | §§3.2, 4.1, 5, AC-07 |
+| SRG-007 | §§4.2, 5, AC-04 |
+| SRG-008 | English canonical specification; plan is derived |
