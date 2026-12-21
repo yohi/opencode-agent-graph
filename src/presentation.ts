@@ -1,0 +1,120 @@
+import type { GraphNode, TreeRow } from "./types.ts"
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[@-Z\\-_]|[ -/]+[0-~])/g
+// C0, DEL, C1, Bidi controls (LRM/RLM, embeddings, isolates, ALM)
+// eslint-disable-next-line no-control-regex
+const CONTROLS = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+export function sanitizeLabel(value: string): string {
+  return value.replace(ANSI, "").replace(CONTROLS, "")
+}
+
+export function canHandlePanelKey(
+  focused: boolean,
+  targetFocused: boolean,
+  ownPanel: boolean,
+  interactive: boolean,
+): boolean {
+  return focused && targetFocused && ownPanel && interactive
+}
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+const WIDE =
+  /[\u1100-\u115f\u231a\u231b\u2329\u232a\u23e9-\u23ec\u23f0\u23f3\u25fd\u25fe\u2614\u2615\u2648-\u2653\u267f\u2693\u26a1\u26aa\u26ab\u26bd\u26be\u26c4\u26c5\u26ce\u26d4\u26ea\u26f2\u26f3\u26f5\u26fa\u26fd\u2705\u270a\u270b\u2728\u274c\u274e\u2753-\u2755\u2757\u2795-\u2797\u27b0\u27bf\u2b1b\u2b1c\u2b50\u2b55\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f1e6}-\u{1f1ff}\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{1fa70}-\u{1faff}\u{20000}-\u{3fffd}]/u
+const PICTO = /\p{Extended_Pictographic}/u
+const ZERO = /^[\p{M}\p{Cf}\p{Cc}]+$/u
+
+function graphemeWidth(g: string): number {
+  if (ZERO.test(g)) return 0
+  if (WIDE.test(g) || PICTO.test(g)) return 2
+  // Ambiguous or unknown: ordinary printable counts as one cell.
+  return 1
+}
+
+/** Conservative terminal cell width (no public host cell-width API is exported). */
+export function cellWidth(text: string): number {
+  let w = 0
+  for (const { segment } of segmenter.segment(text)) w += graphemeWidth(segment)
+  return w
+}
+
+function truncate(text: string, width: number, ascii: boolean): string {
+  if (width <= 0) return ""
+  if (cellWidth(text) <= width) return text
+  const ell = ascii ? "..." : "\u2026"
+  const ellW = ascii ? 3 : 1
+  const budget = Math.max(0, width - ellW)
+  let out = ""
+  let used = 0
+  for (const { segment } of segmenter.segment(text)) {
+    const w = graphemeWidth(segment)
+    if (used + w > budget) break
+    out += segment
+    used += w
+  }
+  if (width < ellW) return ell.slice(0, width)
+  return out + ell
+}
+
+function label(value: string, ascii: boolean): string {
+  const s = sanitizeLabel(value)
+  if (!ascii) return s
+  let out = ""
+  for (const { segment } of segmenter.segment(s)) out += /^[\x20-\x7e]+$/.test(segment) ? segment : "?"
+  return out
+}
+
+function prefix(row: TreeRow, ascii: boolean): string {
+  if (row.depth === 0) return ""
+  const vert = ascii ? "|  " : "\u2502  "
+  let out = ""
+  for (let i = 1; i < row.depth; i++) out += row.ancestorContinues[i] ? vert : "   "
+  const tee = ascii ? "+--" : "\u251c\u2500 "
+  const elbow = ascii ? "`--" : "\u2514\u2500 "
+  return out + (row.isLast ? elbow : tee) + (ascii ? " " : "")
+}
+
+function statusText(node: GraphNode): string {
+  if (node.currentStatus === "idle" && node.lastOutcome !== undefined) return `idle (${node.lastOutcome})`
+  return node.currentStatus
+}
+
+function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m${s % 60}s`
+  return `${Math.floor(m / 60)}h${m % 60}m`
+}
+
+function modelText(node: GraphNode, ascii: boolean): string {
+  const ref =
+    node.modelProvenance === "selected"
+      ? node.selectedModel
+      : node.modelProvenance === "unknown"
+        ? undefined
+        : node.observedModel
+  const tag =
+    node.modelProvenance === "current-observed"
+      ? "current"
+      : node.modelProvenance === "last-observed"
+        ? "last"
+        : node.modelProvenance
+  if (ref === undefined) return `model ? (${tag})`
+  return `${label(ref.providerID, ascii)}/${label(ref.modelID, ascii)} (${tag})`
+}
+
+export function formatRow(row: TreeRow, width: number, ascii: boolean): { primary: string; detail?: string } {
+  const node = row.node
+  const agent = label(node.agent ?? "agent", ascii)
+  const head = prefix(row, ascii) + agent
+  if (width < 24) return { primary: truncate(head, width, ascii) }
+  const primary = truncate(`${head} ${statusText(node)}`, width, ascii)
+  if (width < 40) return { primary }
+  const parts = [modelText(node, ascii)]
+  if (node.elapsedMs !== undefined) parts.push(elapsed(node.elapsedMs))
+  const tools = node.tools.slice(0, 3).map((t) => label(t.name, ascii))
+  if (tools.length > 0) parts.push(`tools: ${tools.join(",")}`)
+  return { primary, detail: truncate(parts.join(ascii ? " | " : " \u00b7 "), width, ascii) }
+}
