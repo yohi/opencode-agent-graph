@@ -45,6 +45,22 @@ Do not publish the package or run the release workflow as a validation step.
 Release configuration and CI workflow changes must follow their documented
 approval gates.
 
+## Release Process
+
+Use Conventional Commit subjects so Release Please can determine whether a
+release is needed and generate the changelog. A push to `master` runs the
+shared Release Please workflow, which creates or updates a release PR. Merging
+that PR creates the version tag and GitHub Release. Review the generated
+version and notes and ensure required checks have passed before merging.
+GitHub may require a user with write access to approve workflows on the
+Release Please PR before its checks run. Pending, skipped, or unrun checks are
+not passing checks.
+
+The root manifest starts at `0.1.0`; the configured bootstrap boundary excludes
+pre-adoption history from initial release notes. This workflow does not publish
+the private npm package or upload release assets. Do not run it to test the
+integration; no release is created as part of this change.
+
 ## Documentation Sources
 
 - [README](README.md) — English project entry point

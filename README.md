@@ -53,6 +53,14 @@ Detailed behavior and acceptance status are recorded in
 [compatibility and acceptance](docs/compatibility.md) and the
 [normative MVP design specification](docs/superpowers/specs/2026-12-21-opencode-agent-graph-mvp-design.md).
 
+## Releases
+
+Release Please manages the changelog, version updates, tags, and GitHub
+Releases from Conventional Commits on `master`. The root manifest uses
+`0.1.0` as its initial version baseline. This workflow does not publish the
+private package to npm or another registry. No release is created while this
+change is being prepared.
+
 ## Development
 
 ```sh

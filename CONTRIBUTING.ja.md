@@ -42,6 +42,20 @@ OpenCode 実機で Plugin が読み込まれ、期待どおり動くことの証
 検証のために package を公開したり、release workflow を実行したりしないでください。
 Release 設定と CI workflow の変更には、それぞれ定めた承認手順が必要です。
 
+## Release の流れ
+
+Release Please が release の要否を判定し、CHANGELOG を作れるように、
+Conventional Commit 形式の commit subject を使ってください。`master` への push で
+共有 Release Please workflow が動き、release PR を作成または更新します。その PR を merge
+すると、version tag と GitHub Release が作られます。merge の前に生成された version と
+release note を確認し、必須 check が通っていることを確認してください。
+GitHub が Release Please PR の workflow 実行承認を求める場合は、write access のある人が
+承認するまで check は実行されません。pending、skipped、未実行の check は pass とみなしません。
+
+root manifest の初期 version は `0.1.0` です。初期設定の境界より前の履歴は、最初の release
+note に含めません。この workflow は private npm package を公開せず、release asset も追加しません。
+統合確認のために workflow を実行しないでください。この変更では Release を作りません。
+
 ## 文書の正本
 
 - [README](README.md) — English の project entry

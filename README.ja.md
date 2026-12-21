@@ -47,6 +47,13 @@ Panel に focus がある間、矢印キーで Session を選び、`Enter` で�
 詳しい挙動と受入状況は[互換性と受入の記録](docs/compatibility.md)、
 技術上の正本は[規範的なMVP設計仕様](docs/superpowers/specs/2026-12-21-opencode-agent-graph-mvp-design.md)を参照してください。
 
+## Release
+
+Release Please が Conventional Commits に基づき、CHANGELOG、version 更新、tag、
+GitHub Release を管理します。対象 branch は `master` です。root manifest の初期 version は
+`0.1.0` です。この workflow は private package を npm 等の registry に公開しません。
+この変更の準備中に Release は作成していません。
+
 ## 開発
 
 ```sh

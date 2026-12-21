@@ -1,0 +1,15 @@
+name: Release
+on:
+  push:
+    branches:
+      - master
+permissions:
+  contents: read
+jobs:
+  release:
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: yohi/.github/.github/workflows/common-release-please.yml@3fe70c7af4072423d9b1ffda574d3fedfedff91e
+    with:
+      label_driven: false
