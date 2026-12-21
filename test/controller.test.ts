@@ -300,11 +300,13 @@ test("last lease release: unsubscribe, timers cleared, abort; late sync ignored;
   const { port, clock, controller, published, release } = await started()
   const sync = deferred<void>()
   port.syncImpl = () => sync.promise
-  controller.observe("C")
   port.activeImpl = () => new Promise(() => {})
   clock.advance(LIMITS.activeIntervalMs)
   const inflight = port.signals.at(-1)
   assert.equal(inflight?.aborted, false)
+  // The sync (and its 5s deadline timer) is still in flight when the last lease goes away.
+  controller.observe("C")
+  assert.ok(clock.timers.size > 0)
   const second = controller.acquire("C")
   release()
   release()
@@ -564,7 +566,10 @@ test("background job owners are limited to the scope and omitted when unknown", 
 
 test("dispose stops everything and later acquire is a no-op", async () => {
   const { port, clock, controller } = await started()
+  port.syncImpl = () => new Promise(() => {})
+  controller.observe("C")
   controller.dispose()
+  assert.equal(clock.timers.size, 0)
   assert.equal(port.unsubscribed, 1)
   await flush()
   assert.equal(clock.timers.size, 0)
@@ -602,4 +607,50 @@ test("shutdown for an unscoped session during the initial load triggers no extra
   assert.equal(port.count("get:C"), 1)
   assert.equal(port.count("active"), 1)
   assert.equal(controller.snapshot().completeness, "complete")
+})
+
+test("attributes change (model/agent/revert) keeps status and completeness; refetch debounced", async () => {
+  const { port, clock, controller, published } = await started(family(), ["C"])
+  const before = port.count("get:C")
+  const count = published.length
+  port.emit({ kind: "structure", sessionID: "C", action: "attributes" })
+  assert.equal(published.length, count)
+  assert.equal(controller.snapshot().completeness, "complete")
+  assert.equal(statuses(controller.snapshot()).C, "running")
+  clock.advance(LIMITS.debounceMs - 1)
+  assert.equal(port.count("get:C"), before)
+  clock.advance(1)
+  assert.equal(port.count("get:C"), before + 1)
+  await flush()
+  assert.equal(controller.snapshot().completeness, "complete")
+  assert.equal(statuses(controller.snapshot()).C, "running")
+})
+
+test("attributes change during an in-flight read is not treated as a structure change", async () => {
+  const { port, clock, controller, published } = await started(family(), ["C"])
+  const gate = deferred<void>()
+  port.childrenImpl = async (parent) => {
+    if (parent === "R") await gate.promise
+    return { records: port.world.filter((r) => r.parentID === parent) }
+  }
+  controller.refresh()
+  port.emit({ kind: "structure", sessionID: "C", action: "attributes" })
+  gate.resolve()
+  await flush()
+  port.childrenImpl = undefined
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  assert.ok(published.every((s) => s.completeness !== "partial"))
+  assert.equal(statuses(controller.snapshot()).C, "running")
+})
+
+test("attributes change for another root is ignored", async () => {
+  const { port, clock, published } = await started()
+  const reads = port.structureReads()
+  const count = published.length
+  port.emit({ kind: "structure", sessionID: "ELSEWHERE", action: "attributes" })
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  assert.equal(port.structureReads(), reads)
+  assert.equal(published.length, count)
 })

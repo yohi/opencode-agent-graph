@@ -115,7 +115,7 @@ export type ReadEvent =
       kind: "structure"
       sessionID: SessionId
       parentID?: SessionId
-      action: "created" | "deleted" | "changed"
+      action: "created" | "deleted" | "changed" | "attributes"
     }
   | {
       kind: "execution"

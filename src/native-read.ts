@@ -196,17 +196,11 @@ function projectMessages(items: unknown, revert: string | null): SessionMessages
   return { assistants, boundaryKnown: true }
 }
 
-const STRUCTURE_CHANGED = new Set([
-  "session.moved",
-  "session.archived",
-  "session.unarchived",
-  "session.agent.selected",
-  "session.model.selected",
-  "session.revert.staged",
-  "session.revert.cleared",
-  "session.revert.committed",
-])
+/** Membership-affecting changes (scope/location/listing): the node becomes uncertain. */
+const STRUCTURE_CHANGED = new Set(["session.moved", "session.archived", "session.unarchived"])
 const REVERT_EVENTS = new Set(["session.revert.staged", "session.revert.cleared", "session.revert.committed"])
+/** Record attribute changes (selected model/agent, revert boundary): re-read only, no uncertainty. */
+const ATTRIBUTES_CHANGED = new Set(["session.agent.selected", "session.model.selected", ...REVERT_EVENTS])
 const OBSERVATION = new Set([
   "session.step.started",
   "session.step.ended",
@@ -228,7 +222,7 @@ const INTERRUPT_REASONS: readonly unknown[] = ["user", "shutdown", "superseded",
  * data.parentID, data.reason and the envelope time are read. Unknown types and
  * malformed envelopes yield undefined (ignored).
  */
-export function projectEvent(details: unknown): ReadEvent | undefined {
+function projectEvent(details: unknown): ReadEvent | undefined {
   if (!isObj(details) || typeof details.type !== "string" || !isObj(details.data)) return undefined
   const { type, data } = details
   if (type === "server.connected") return { kind: "connected" }
@@ -243,6 +237,7 @@ export function projectEvent(details: unknown): ReadEvent | undefined {
   }
   if (type === "session.deleted") return { kind: "structure", sessionID, action: "deleted" }
   if (STRUCTURE_CHANGED.has(type)) return { kind: "structure", sessionID, action: "changed" }
+  if (ATTRIBUTES_CHANGED.has(type)) return { kind: "structure", sessionID, action: "attributes" }
   if (OBSERVATION.has(type)) return { kind: "observation", sessionID }
   let state: "started" | "succeeded" | "failed" | "interrupted" | "shutdown"
   if (type === "session.execution.started") state = "started"

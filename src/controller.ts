@@ -106,6 +106,8 @@ export function createController(port: ReadPort, clock: Clock): Controller {
   // Message cache sync is not abortable, so its slot is shared across generations.
   let syncBusy = false
   let syncQueued: SessionId | undefined
+  /** Deadline timer of the in-flight sync; cleared on stop so no timer outlives the leases. */
+  let syncDeadline: unknown
   const degraded = new Set<SessionId>()
 
   const timers = { membership: undefined as unknown, active: undefined as unknown, ttl: undefined as unknown, debounce: undefined as unknown, publish: undefined as unknown }
@@ -314,6 +316,13 @@ export function createController(port: ReadPort, clock: Clock): Controller {
   function onStructure(event: Extract<ReadEvent, { kind: "structure" }>) {
     const { sessionID, parentID, action } = event
     seq++
+    if (action === "attributes") {
+      // Selected model/agent or revert boundary changed: refresh the record (debounced)
+      // without treating membership or status as uncertain. Before the scope is known an
+      // in-flight read already covers it; other roots are ignored.
+      if (membership && memberIds.has(sessionID)) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
+      return
+    }
     if (membershipBusy) {
       membershipEvents.push(parentID === undefined ? { sessionID } : { sessionID, parentID })
     }
@@ -382,6 +391,8 @@ export function createController(port: ReadPort, clock: Clock): Controller {
 
   function stop() {
     resetGeneration()
+    if (syncDeadline !== undefined) clock.clearTimeout(syncDeadline)
+    syncDeadline = undefined
     target = undefined
     const off = unsubscribe
     unsubscribe = undefined
@@ -393,12 +404,15 @@ export function createController(port: ReadPort, clock: Clock): Controller {
     syncBusy = true
     const gen = generation
     let expired = false
+    if (syncDeadline !== undefined) clock.clearTimeout(syncDeadline)
     const handle = clock.setTimeout(() => {
+      syncDeadline = undefined
       expired = true
       if (gen !== generation || disposed) return
       degraded.add(sessionID)
       publish()
     }, LIMITS.requestDeadlineMs)
+    syncDeadline = handle
     let ok = false
     let pending: Promise<void>
     try {
@@ -417,6 +431,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
       )
       .then(() => {
         clock.clearTimeout(handle)
+        if (syncDeadline === handle) syncDeadline = undefined
         syncBusy = false
         if (!disposed && gen === generation && target !== undefined) {
           if (!expired && ok) degraded.delete(sessionID)
