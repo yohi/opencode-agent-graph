@@ -1,10 +1,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import type { Plugin } from "@opencode/plugin/tui"
+import { createScopePort, projectSession } from "../src/native-read.ts"
+import { ReadError, isPartialPage, resolveMembership } from "../src/scope.ts"
+import type { Clock } from "../src/types.ts"
 
 type Context = Plugin.Context
-import { createScopePort, projectSession } from "../src/native-read.ts"
-import { ReadError } from "../src/scope.ts"
 
 const SECRET_DIR = "/synthetic/secret-dir"
 
@@ -205,7 +206,6 @@ test("adapter rejects invalid pages with a classified error", async () => {
     { data: [], cursor: undefined },
     { data: [], cursor: { next: 5 } },
     { data: [], cursor: { next: "" } },
-    { data: [{ id: "bad" }], cursor: {} },
   ]
   for (const page of invalidPages) {
     const { context } = fakeContext({ list: async () => page })
@@ -220,4 +220,47 @@ test("adapter rejects invalid pages with a classified error", async () => {
 test("adapter propagates transport errors (classified later as READ_FAILED)", async () => {
   const { context } = fakeContext({ get: async () => Promise.reject(new Error("raw")) })
   await assert.rejects(createScopePort(context).get("x", new AbortController().signal))
+})
+
+test("adapter skips invalid items, keeps valid siblings and next, flags the page", async () => {
+  const { context } = fakeContext({
+    list: async () => ({
+      data: [rawSession({ id: "a" }), rawSession({ id: "bad", agent: "" }), rawSession({ id: "b" })],
+      cursor: { next: "nxt" },
+    }),
+  })
+  const page = await createScopePort(context).children("ses_root", undefined, new AbortController().signal)
+  assert.deepEqual(page.records.map((r) => r.id), ["a", "b"])
+  assert.equal(page.next, "nxt")
+  assert.equal(isPartialPage(page), true)
+})
+
+test("regression: invalid child excludes only itself; siblings and next page kept", async () => {
+  const root = rawSession({ id: "R", parentID: undefined })
+  delete root.parentID
+  const pages: Record<string, unknown> = {
+    R: {
+      data: [
+        rawSession({ id: "A", parentID: "R" }),
+        rawSession({ id: "BAD1", parentID: null }),
+        rawSession({ id: "BAD2", parentID: "R", outcome: "unknown" }),
+        rawSession({ id: "B", parentID: "R" }),
+      ],
+      cursor: { next: "p2" },
+    },
+    "R|p2": { data: [rawSession({ id: "C", parentID: "R" })], cursor: { next: null } },
+    A: { data: [rawSession({ id: "AG", parentID: "A" })], cursor: {} },
+  }
+  const { context } = fakeContext({
+    get: async (input) => ((input as { sessionID: string }).sessionID === "R" ? root : undefined),
+    list: async (input) => {
+      const { parentID, cursor } = input as { parentID: string; cursor?: string }
+      return pages[cursor ? `${parentID}|${cursor}` : parentID] ?? { data: [], cursor: {} }
+    },
+  })
+  const clock: Clock = { now: () => 0, setTimeout: () => 0, clearTimeout: () => {} }
+  const m = await resolveMembership(createScopePort(context), "R", 1, new AbortController().signal, clock)
+  assert.deepEqual(m.records.map((r) => r.id), ["R", "A", "B", "C", "AG"])
+  assert.equal(m.completeness, "partial")
+  assert.equal(m.reason, "INCONSISTENT")
 })

@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { resolveMembership, ReadError } from "../src/scope.ts"
+import { markPartialPage, resolveMembership, ReadError } from "../src/scope.ts"
 import { LIMITS } from "../src/types.ts"
 import type { Clock, ReadPort, SessionRecord } from "../src/types.ts"
 
@@ -196,7 +196,8 @@ test("total 20s deadline: stops before next request with TIMEOUT", async () => {
   assert.equal(m.completeness, "partial")
   assert.equal(m.reason, "TIMEOUT")
   assert.equal(port.calls.children.length, 5)
-  assert.equal(m.records.length, 6)
+  // The 5th response completes exactly at the 20s deadline and is discarded.
+  assert.equal(m.records.length, 5)
 })
 
 test("completion after total deadline is ignored", async () => {
@@ -421,8 +422,35 @@ test("not found on root get is unavailable", async () => {
 
 test("passes a derived abort signal that follows the caller signal", async () => {
   const outer = new AbortController()
-  const port = worldPort([rec("R")])
-  await resolveMembership(port, "R", 1, outer.signal, new FakeClock())
-  assert.ok(port.calls.signals.length > 0)
-  for (const s of port.calls.signals) assert.ok(s instanceof AbortSignal)
+  let recorded: AbortSignal | undefined
+  const port = worldPort([rec("R")], {
+    children(_parent, _cursor, signal) {
+      recorded = signal
+      return new Promise(() => {})
+    },
+  })
+  const pending = resolveMembership(port, "R", 1, outer.signal, new FakeClock())
+  for (let i = 0; i < 20 && recorded === undefined; i++) await flush()
+  assert.ok(recorded instanceof AbortSignal)
+  assert.notEqual(recorded, outer.signal)
+  assert.equal(recorded.aborted, false)
+  outer.abort()
+  assert.equal(recorded.aborted, true)
+  const m = await pending
+  assert.equal(m.completeness, "partial")
+  assert.equal(port.calls.signals.at(-1), recorded)
+})
+
+test("partial page from the port keeps records, paging, and marks INCONSISTENT", async () => {
+  const port = worldPort([rec("R")], {
+    async children(parent, cursor) {
+      if (parent !== "R") return { records: [] }
+      if (cursor === undefined) return markPartialPage({ records: [rec("A", "R")], next: "c1" })
+      return { records: [rec("B", "R")] }
+    },
+  })
+  const m = await resolveMembership(port, "R", 1, live(), new FakeClock())
+  assert.deepEqual(ids(m.records), ["R", "A", "B"])
+  assert.equal(m.completeness, "partial")
+  assert.equal(m.reason, "INCONSISTENT")
 })

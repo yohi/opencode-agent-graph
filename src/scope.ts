@@ -20,6 +20,23 @@ export class ReadError extends Error {
 }
 
 type ScopePort = Pick<ReadPort, "get" | "children">
+type Page = { records: readonly SessionRecord[]; next?: string }
+
+/**
+ * Internal side channel (outside the ReadPort contract): an adapter marks a page whose
+ * invalid items were skipped. The valid records and cursor are still used; the
+ * membership becomes partial INCONSISTENT.
+ */
+const partialPages = new WeakSet<object>()
+
+export function markPartialPage<T extends Page>(page: T): T {
+  partialPages.add(page)
+  return page
+}
+
+export function isPartialPage(page: Page): boolean {
+  return partialPages.has(page)
+}
 type Result<T> = { ok: true; value: T } | { ok: false; reason: Reason }
 
 function unavailable(reason: Reason): Membership {
@@ -71,7 +88,7 @@ export async function resolveMembership(
       const value = await Promise.race([work, guard])
       // A completion that arrives after the total deadline or caller abort is ignored.
       if (signal.aborted) return { ok: false, reason: "READ_FAILED" }
-      if (clock.now() > deadline) return { ok: false, reason: "TIMEOUT" }
+      if (clock.now() >= deadline) return { ok: false, reason: "TIMEOUT" }
       return { ok: true, value }
     } catch (error) {
       return { ok: false, reason: error instanceof ReadError ? error.reason : "READ_FAILED" }
@@ -144,6 +161,7 @@ export async function resolveMembership(
         }
         break
       }
+      if (isPartialPage(page.value)) mark("INCONSISTENT")
       for (const child of page.value.records) {
         if (child.parentID !== parentID || child.projectID !== scope.projectID || visited.has(child.id)) {
           mark("INCONSISTENT")

@@ -1,9 +1,9 @@
 import type { Plugin } from "@opencode/plugin/tui"
-
-type Context = Plugin.Context
-import { ReadError } from "./scope.ts"
+import { ReadError, markPartialPage } from "./scope.ts"
 import { LIMITS } from "./types.ts"
 import type { ModelRef, Outcome, ReadPort, SessionId, SessionRecord } from "./types.ts"
+
+type Context = Plugin.Context
 
 type Obj = Record<string, unknown>
 
@@ -73,18 +73,24 @@ export function projectSession(value: unknown): SessionRecord | undefined {
   return record
 }
 
-/** Projects a public SessionsResponse page; any malformed item rejects the whole page. */
+/**
+ * Projects a public SessionsResponse page. A malformed envelope/cursor rejects the page;
+ * a malformed item is skipped (only that node/edge is excluded) and the page is marked
+ * partial so membership reports INCONSISTENT while keeping valid siblings and paging.
+ */
 function projectPage(value: unknown): { records: readonly SessionRecord[]; next?: string } {
   if (!isObj(value) || !Array.isArray(value.data) || !isObj(value.cursor)) throw new ReadError("INCONSISTENT")
   const next = value.cursor.next
   if (next !== undefined && next !== null && !isId(next)) throw new ReadError("INCONSISTENT")
   const records: SessionRecord[] = []
+  let skipped = false
   for (const item of value.data) {
     const record = projectSession(item)
-    if (!record) throw new ReadError("INCONSISTENT")
-    records.push(record)
+    if (record) records.push(record)
+    else skipped = true
   }
-  return isId(next) ? { records, next } : { records }
+  const page = isId(next) ? { records, next } : { records }
+  return skipped ? markPartialPage(page) : page
 }
 
 /**
