@@ -106,25 +106,38 @@ export function closeOwnPanel(panel: Pick<UI["panel"], "current" | "close">): bo
   }
 }
 
+function objectRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  return value as Record<string, unknown>
+}
+
 /** Required public runtime surface; experimental job APIs are intentionally optional. */
 export function hasRequiredCapabilities(context: unknown): boolean {
   try {
-    if (typeof context !== "object" || context === null) return false
-    const c = context as Record<string, any>
+    const c = objectRecord(context)
+    const client = objectRecord(c?.client)
+    const session = objectRecord(client?.session)
+    const data = objectRecord(c?.data)
+    const dataSession = objectRecord(data?.session)
+    const message = objectRecord(dataSession?.message)
+    const ui = objectRecord(c?.ui)
+    const panel = objectRecord(ui?.panel)
+    const router = objectRecord(ui?.router)
+    const keymap = objectRecord(c?.keymap)
     return (
-      typeof c.client?.session?.get === "function" &&
-      typeof c.client?.session?.list === "function" &&
-      typeof c.client?.session?.active === "function" &&
-      typeof c.data?.listen === "function" &&
-      typeof c.data?.session?.message?.list === "function" &&
-      typeof c.data?.session?.message?.sync === "function" &&
-      typeof c.ui?.slot === "function" &&
-      typeof c.ui?.panel?.open === "function" &&
-      typeof c.ui?.panel?.close === "function" &&
-      typeof c.ui?.panel?.current === "function" &&
-      typeof c.ui?.router?.current === "function" &&
-      typeof c.ui?.router?.navigate === "function" &&
-      typeof c.keymap?.layer === "function"
+      typeof session?.get === "function" &&
+      typeof session.list === "function" &&
+      typeof session.active === "function" &&
+      typeof data?.listen === "function" &&
+      typeof message?.list === "function" &&
+      typeof message.sync === "function" &&
+      typeof ui?.slot === "function" &&
+      typeof panel?.open === "function" &&
+      typeof panel.close === "function" &&
+      typeof panel.current === "function" &&
+      typeof router?.current === "function" &&
+      typeof router.navigate === "function" &&
+      typeof keymap?.layer === "function"
     )
   } catch {
     return false

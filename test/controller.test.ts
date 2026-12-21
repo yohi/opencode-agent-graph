@@ -388,6 +388,79 @@ test("revert during initial membership read blocks messages until a post-event s
   assert.equal(port.count("get:C"), 2)
 })
 
+test("revert remains blocked across an unavailable membership read and recovery", async () => {
+  const port = new FakePort([rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })])
+  const firstRead = deferred<SessionRecord>()
+  port.getImpl = (id) => (id === "C" && port.count("get:C") === 1 ? firstRead.promise : Promise.resolve(port.world.find((r) => r.id === id)!))
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a1", model: { providerID: "p", modelID: "old" }, createdAt: 110, tools: [] }],
+  })
+  const clock = new FakeClock()
+  const controller = createController(port, clock)
+  controller.acquire("C")
+  await flush()
+
+  port.emit({ kind: "revert", sessionID: "C", state: "staged", boundaryID: "a1" })
+  firstRead.reject(new Error("read failed"))
+  await flush()
+  assert.equal(controller.snapshot().completeness, "unavailable")
+
+  controller.refresh()
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+})
+
+test("revert remains blocked across a partial membership read and recovery", async () => {
+  const port = new FakePort([rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })])
+  const firstPage = deferred<void>()
+  port.childrenImpl = async (parent) => {
+    if (parent === "R" && port.count("children:R") === 1) {
+      await firstPage.promise
+      throw new Error("read failed")
+    }
+    return { records: port.world.filter((record) => record.parentID === parent) }
+  }
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a1", model: { providerID: "p", modelID: "old" }, createdAt: 110, tools: [] }],
+  })
+  const controller = createController(port, new FakeClock())
+  controller.acquire("C")
+  await flush()
+  firstPage.resolve()
+  await flush()
+  assert.equal(controller.snapshot().completeness, "partial")
+
+  port.emit({ kind: "revert", sessionID: "C", state: "staged", boundaryID: "a1" })
+  controller.refresh()
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+})
+
+test("revert during unavailable membership is retained until membership recovery", async () => {
+  const port = new FakePort([rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })])
+  port.getImpl = async (id) => {
+    if (id === "C" && port.count("get:C") === 1) throw new Error("read failed")
+    const found = port.world.find((r) => r.id === id)
+    if (!found) throw new Error("missing")
+    return found
+  }
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a1", model: { providerID: "p", modelID: "old" }, createdAt: 110, tools: [] }],
+  })
+  const controller = createController(port, new FakeClock())
+  controller.acquire("C")
+  await flush()
+  assert.equal(controller.snapshot().completeness, "unavailable")
+
+  port.emit({ kind: "revert", sessionID: "C", state: "staged", boundaryID: "a1" })
+  controller.refresh()
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+})
+
 test("TTL 15000ms without a newer success => stale/unknown", async () => {
   const { port, clock, controller } = await started(family(), ["C"])
   port.activeImpl = () => new Promise(() => {})

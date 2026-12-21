@@ -6,7 +6,9 @@ function compareNodes(a: GraphNode, b: GraphNode): number {
   if (ta !== undefined && tb !== undefined && ta !== tb) return ta - tb
   if (ta !== undefined && tb === undefined) return -1
   if (ta === undefined && tb !== undefined) return 1
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  if (a.id < b.id) return -1
+  if (a.id > b.id) return 1
+  return 0
 }
 
 /**

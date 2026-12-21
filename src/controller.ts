@@ -246,9 +246,11 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         records = new Map(result.records.map((r) => [r.id, r]))
         let pendingMemberRevert = false
         for (const id of pendingReverts) {
-          pendingReverts.delete(id)
-          if (ids.has(id)) pendingMemberRevert = true
-          else {
+          if (ids.has(id)) {
+            pendingReverts.delete(id)
+            pendingMemberRevert = true
+          } else if (result.completeness === "complete") {
+            pendingReverts.delete(id)
             messageBlocked.delete(id)
             messageRevision.delete(id)
           }
@@ -388,12 +390,14 @@ export function createController(port: ReadPort, clock: Clock): Controller {
   }
 
   function onRevert(event: Extract<ReadEvent, { kind: "revert" }>) {
-    if (membership && !memberIds.has(event.sessionID)) return
+    const memberKnownAbsent = membership?.completeness === "complete" && !memberIds.has(event.sessionID)
+    if (memberKnownAbsent) return
     messageRevision.set(event.sessionID, (messageRevision.get(event.sessionID) ?? 0) + 1)
     messageBlocked.add(event.sessionID)
-    if (!membership) {
+    if (!membership || (membership.completeness !== "complete" && !memberIds.has(event.sessionID))) {
       pendingReverts.add(event.sessionID)
       publish()
+      if (membership) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
       return
     }
     publish()
