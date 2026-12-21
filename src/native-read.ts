@@ -219,12 +219,15 @@ function matchesCommittedBoundary(items: unknown, boundary: CommittedBoundary): 
 function matchesTranscriptCheckpoint(previous: OrderedTranscript, next: OrderedTranscript): boolean {
   if (previous.beginningKnown !== next.beginningKnown) return false
   if (previous.ids.length === next.ids.length && previous.ids.every((id, index) => next.ids[index] === id)) return true
-  return (
-    previous.beginningKnown &&
-    next.beginningKnown &&
-    next.ids.length > previous.ids.length &&
-    previous.ids.every((id, index) => next.ids[index] === id)
-  )
+  if (previous.beginningKnown && next.beginningKnown) {
+    return next.ids.length > previous.ids.length && previous.ids.every((id, index) => next.ids[index] === id)
+  }
+  if (previous.beginningKnown || next.beginningKnown) return false
+  for (let overlap = Math.min(previous.ids.length, next.ids.length) - 1; overlap > 0; overlap--) {
+    const previousSuffix = previous.ids.slice(-overlap)
+    if (previousSuffix.every((id, index) => next.ids[index] === id)) return true
+  }
+  return false
 }
 
 /**
@@ -252,7 +255,7 @@ function projectMessages(items: unknown, revert: string | null): SessionMessages
 /** Membership-affecting changes (scope/location/listing): the node becomes uncertain. */
 const STRUCTURE_CHANGED = new Set(["session.moved", "session.archived", "session.unarchived"])
 const REVERT_EVENTS = new Set(["session.revert.staged", "session.revert.cleared", "session.revert.committed"])
-/** Record attribute changes (selected model/agent, revert boundary): re-read only, no uncertainty. */
+/** Selected model/agent changes re-read the record without changing membership certainty. */
 const ATTRIBUTES_CHANGED = new Set(["session.agent.selected", "session.model.selected"])
 const OBSERVATION = new Set([
   "session.step.started",
@@ -336,6 +339,14 @@ export function createReadPort(context: Context): ReadPort {
   let committedEvidenceOverflow = false
   let eventRevision = 0
   const revision = (id: SessionId) => boundaryRevision.get(id) ?? 0
+  const rememberTranscript = (id: SessionId, transcript: OrderedTranscript) => {
+    observedTranscripts.delete(id)
+    observedTranscripts.set(id, transcript)
+    if (observedTranscripts.size > BOUNDARY_MEMO_LIMIT) {
+      const oldest = observedTranscripts.keys().next().value
+      if (oldest !== undefined) observedTranscripts.delete(oldest)
+    }
+  }
   const remember = (record: SessionRecord, expectedRevision: number) => {
     if (revision(record.id) !== expectedRevision) return
     boundaries.delete(record.id)
@@ -376,14 +387,7 @@ export function createReadPort(context: Context): ReadPort {
         const items: unknown = context.data.session.message.list(id)
         if (!committedBoundaries.has(id)) {
           const ids = transcriptIDs(items)
-          if (ids) {
-            observedTranscripts.delete(id)
-            observedTranscripts.set(id, ids)
-            if (observedTranscripts.size > BOUNDARY_MEMO_LIMIT) {
-              const oldest = observedTranscripts.keys().next().value
-              if (oldest !== undefined) observedTranscripts.delete(oldest)
-            }
-          }
+          if (ids) rememberTranscript(id, ids)
         }
         if (committedBoundaries.has(id)) {
           const committed = committedBoundaries.get(id)
@@ -400,10 +404,12 @@ export function createReadPort(context: Context): ReadPort {
           if (committed.checkpoint === undefined) {
             if (!matchesCommittedBoundary(items, committed.boundary)) return UNKNOWN_MESSAGES
             committed.checkpoint = transcript
+            rememberTranscript(id, transcript)
           } else {
             if (transcript.ids.includes(committed.boundary.messageID)) return UNKNOWN_MESSAGES
             if (!matchesTranscriptCheckpoint(committed.checkpoint, transcript)) return UNKNOWN_MESSAGES
             committed.checkpoint = transcript
+            rememberTranscript(id, transcript)
           }
         }
         return projectMessages(items, revert)

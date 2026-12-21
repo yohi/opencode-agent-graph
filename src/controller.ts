@@ -96,6 +96,10 @@ export function createController(port: ReadPort, clock: Clock): Controller {
   const structureUncertain = new Set<SessionId>()
 
   let activeIds: Set<SessionId> | undefined
+  /** Undefined means an unscoped active snapshot; otherwise IDs in its verified scope. */
+  let activeScope: Set<SessionId> | undefined
+  /** Newly created IDs not yet covered by a successful active snapshot. */
+  const activeUncovered = new Map<SessionId, number>()
   let activeOk = false
   let lastSuccess: number | undefined
   let activeBusy = false
@@ -164,7 +168,10 @@ export function createController(port: ReadPort, clock: Clock): Controller {
       let status: Status = "unknown"
       if (structureUncertain.has(id)) status = "unknown"
       else if (event) status = event.status
-      else if (activeIds) status = activeIds.has(id) ? "running" : "idle"
+      else if (activeUncovered.has(id)) status = "unknown"
+      else if (activeIds && (activeScope === undefined || activeScope.has(id))) {
+        status = activeIds.has(id) ? "running" : "idle"
+      }
       activity.set(id, status)
       let messages = UNKNOWN_MESSAGES
       if (!degraded.has(id) && !messageBlocked.has(id)) {
@@ -227,6 +234,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
             const after = result.records.find((record) => record.id === id)
             return !before || !after || before.parentID !== after.parentID || before.projectID !== after.projectID
           })
+        const addedUncoveredMembers = [...ids].some((id) => !memberIds.has(id) && activeUncovered.has(id))
         if (membership && changed) membershipRevision++
         const touched = (id: SessionId | undefined) => id !== undefined && (ids.has(id) || previous.has(id))
         const dirty = membershipEvents.some((e) => touched(e.sessionID) || touched(e.parentID))
@@ -234,20 +242,24 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         membership = result
         memberIds = ids
         records = new Map(result.records.map((r) => [r.id, r]))
+        if (activeIds && activeScope === undefined) activeScope = new Set(ids)
         for (const id of currentStarts.keys()) if (!ids.has(id)) currentStarts.delete(id)
         if (dirty) markUncertain()
         else structureUncertain.clear()
         for (const id of [...structureUncertain]) if (!ids.has(id)) structureUncertain.delete(id)
-        for (const [id, event] of lifecycle) if (!ids.has(id) || event.seq < startSeq) lifecycle.delete(id)
+        for (const [id, event] of lifecycle) if (!ids.has(id) || event.seq <= startSeq) lifecycle.delete(id)
         for (const id of statusEvents.keys()) if (!ids.has(id)) statusEvents.delete(id)
         for (const id of degraded) if (!ids.has(id)) degraded.delete(id)
         if (activeIds) activeIds = new Set([...activeIds].filter((id) => ids.has(id)))
+        if (activeScope) activeScope = new Set([...activeScope].filter((id) => ids.has(id)))
+        for (const id of activeUncovered.keys()) if (!ids.has(id)) activeUncovered.delete(id)
         if (dirty) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
         if (membershipAgain) {
           membershipAgain = false
           fetchMembership()
         } else setTimer("membership", LIMITS.membershipIntervalMs, fetchMembership)
         publish()
+        if (addedUncoveredMembers) pollActive()
       })
   }
 
@@ -267,10 +279,16 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         if (gen !== generation) return
         // Raw active result is intersected with the verified scope (kept whole only until known).
         activeIds = new Set(membership ? [...set].filter((id) => memberIds.has(id)) : set)
+        activeScope = membership ? new Set(memberIds) : undefined
         activeOk = true
         lastSuccess = clock.now()
-        for (const [id, evidence] of currentStarts) if (evidence.seq <= startSeq) currentStarts.delete(id)
-        for (const [id, event] of statusEvents) if (event.seq < startSeq) statusEvents.delete(id)
+        for (const [id, evidence] of currentStarts) {
+          if (!activeIds.has(id) && evidence.seq <= startSeq) currentStarts.delete(id)
+        }
+        for (const [id, event] of statusEvents) if (event.seq <= startSeq) statusEvents.delete(id)
+        for (const [id, eventSeq] of activeUncovered) {
+          if (eventSeq <= startSeq && (activeScope === undefined || activeScope.has(id))) activeUncovered.delete(id)
+        }
         setTimer("ttl", LIMITS.activeTtlMs, publish)
         settleActive()
       },
@@ -278,6 +296,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         if (gen !== generation) return
         activeOk = false
         activeIds = undefined
+        activeScope = undefined
         currentStarts.clear()
         settleActive()
       },
@@ -334,6 +353,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
         ? parentID !== undefined && memberIds.has(parentID)
         : action !== "attributes" && (memberIds.has(sessionID) || (parentID !== undefined && memberIds.has(parentID)))
     if (affectsScope) membershipRevision++
+    if (action === "created") activeUncovered.set(sessionID, seq)
     if (action === "attributes") {
       // Selected model/agent changed: refresh the record (debounced)
       // without treating membership or status as uncertain. Before the scope is known an
@@ -399,6 +419,8 @@ export function createController(port: ReadPort, clock: Clock): Controller {
     membershipEvents = []
     structureUncertain.clear()
     activeIds = undefined
+    activeScope = undefined
+    activeUncovered.clear()
     activeOk = false
     lastSuccess = undefined
     activeBusy = false

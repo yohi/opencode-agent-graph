@@ -107,7 +107,7 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 | bind 文字列 | `up` / `down` / `return` / `f` が Host の keymap で意図どおり解釈されるか |
 | scrollbox のフォーカス | Panel の scrollbox フォーカスと Host 組み込みの矢印キー処理の競合 |
 | Sidebar の unmount | Sidebar が非表示のとき slot が unmount され、購読が解放されるか（README の「非表示の間は取得を停止」はこの前提に依存。実機未確認） |
-| `model.selected` / `agent.selected` の頻度 | イベント頻度。これらと `revert.*` は `attributes` に写像され、debounce 再取得のみで unknown / partial にはしない |
+| `model.selected` / `agent.selected` の頻度 | イベント頻度。これらは `attributes` に写像され、debounce 再取得のみで unknown / partial にはしない。`revert.*` は専用の revert blocking path を通り、Commit後の境界と transcript が整合するまで派生表示を unknown にする |
 | Host の message cache と listener の順序 | revert 後は境界読み取りと後続 sync の同一 revision が揃うまで派生表示を隠す。実機上の cache 順序と鮮度は未確認 |
 | `session.list` の挙動 | archived / default の扱いがサーバ側でどうなるか |
 | 選択の表示 | 選択行が色のみで示されるため、色覚・低コントラスト端末での判別性 |

@@ -661,6 +661,56 @@ test("committed revert exposes verified normal appends but rejects a returning o
   assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a4"])
 })
 
+test("committed revert records verified transcripts for a later commit", async () => {
+  let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+
+  transcript = [rawAssistant("a1", 100)]
+  spy.emit({ id: "commit-1", type: "session.revert.committed", data: { sessionID: "R", to: "a2" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1"])
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a3", 300)]
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a3"])
+  transcript = [rawAssistant("a1", 100)]
+  spy.emit({ id: "commit-2", type: "session.revert.committed", data: { sessionID: "R", to: "a3" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1"])
+})
+
+test("committed revert accepts appends after the ordered transcript window slides", async () => {
+  const transcriptIDs = Array.from({ length: 252 }, (_, index) => `a${index}`)
+  let transcript: unknown = transcriptIDs.map((id, index) => rawAssistant(id, index))
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+
+  transcript = transcriptIDs.slice(0, 251).map((id, index) => rawAssistant(id, index))
+  spy.emit({ id: "commit", type: "session.revert.committed", data: { sessionID: "R", to: "a251" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.equal(port.messages("R").boundaryKnown, true)
+
+  transcript = [...transcriptIDs.slice(0, 251), "a252"].map((id, index) => rawAssistant(id, index))
+  assert.equal(port.messages("R").boundaryKnown, true)
+})
+
 test("committed revert accepts a normal append after truncating the transcript to empty", async () => {
   let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
   const spy = readContext({

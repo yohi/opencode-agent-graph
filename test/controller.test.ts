@@ -243,9 +243,11 @@ test("events after a fresh snapshot apply; started time drives elapsed", async (
 test("shutdown => unknown (not success) and an immediate re-read", async () => {
   const { port, controller } = await started(family(), ["C"])
   const before = port.count("active")
+  port.activeSet = new Set(["C"])
   port.emit({ kind: "execution", sessionID: "C", state: "shutdown", at: 10 })
+  await flush()
   const c = controller.snapshot().nodes.find((n) => n.id === "C")
-  assert.equal(c?.currentStatus, "unknown")
+  assert.equal(c?.currentStatus, "running")
   assert.equal(c?.lastOutcome, undefined)
   assert.equal(port.count("active"), before + 1)
 })
@@ -259,7 +261,7 @@ test("time contradiction => unknown and re-read", async () => {
   assert.equal(port.count("active"), before + 1)
 })
 
-test("same active ID loses old run projections until a new execution start is observed", async () => {
+test("active polls preserve the current execution start evidence", async () => {
   const world = [rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })]
   const { port, clock, controller } = await started(world, ["C"])
   clock.t = 300
@@ -281,9 +283,9 @@ test("same active ID loses old run projections until a new execution start is ob
   await flush()
   const afterActiveOnly = controller.snapshot().nodes.find((node) => node.id === "C")
   assert.equal(afterActiveOnly?.currentStatus, "running")
-  assert.equal(afterActiveOnly?.modelProvenance, "last-observed")
-  assert.deepEqual(afterActiveOnly?.tools, [])
-  assert.equal(afterActiveOnly?.elapsedMs, undefined)
+  assert.equal(afterActiveOnly?.modelProvenance, "current-observed")
+  assert.deepEqual(afterActiveOnly?.tools.map((tool) => tool.id), ["tool-a"])
+  assert.equal(afterActiveOnly?.elapsedMs, 5200)
 
   port.cache.set("C", {
     boundaryKnown: true,
@@ -302,6 +304,39 @@ test("same active ID loses old run projections until a new execution start is ob
   assert.deepEqual(afterNewStart?.observedModel, { providerID: "p", modelID: "new" })
   assert.deepEqual(afterNewStart?.tools.map((tool) => tool.id), ["tool-b"])
   assert.equal(afterNewStart?.elapsedMs, 100)
+})
+
+test("refresh discards lifecycle events that predate its membership read", async () => {
+  const { port, controller } = await started()
+  port.world = port.world.map((record) =>
+    record.id === "C" ? { ...record, lastOutcome: "failed" as const } : record,
+  )
+  port.emit({ kind: "execution", sessionID: "C", state: "succeeded", at: 10 })
+  controller.refresh()
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.lastOutcome, "failed")
+})
+
+test("newly discovered child activity is unknown until covered by an active poll", async () => {
+  const { port, clock, controller } = await started()
+  const gate = deferred<void>()
+  const active = deferred<ReadonlySet<string>>()
+  port.activeImpl = () => active.promise
+  port.childrenImpl = async (parent) => {
+    if (parent === "R") await gate.promise
+    return { records: port.world.filter((record) => record.parentID === parent) }
+  }
+  port.world = [...port.world, rec("N", "R")]
+  port.emit({ kind: "structure", sessionID: "N", parentID: "R", action: "created" })
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  port.emit({ kind: "execution", sessionID: "N", state: "started", at: 100 })
+  gate.resolve()
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "N")?.currentStatus, "unknown")
+  active.resolve(new Set(["N"]))
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "N")?.currentStatus, "running")
 })
 
 test("revert event immediately hides message projections until a post-event sync succeeds", async () => {
@@ -726,7 +761,7 @@ test("shutdown for an unscoped session during the initial load triggers no extra
   assert.equal(controller.snapshot().completeness, "complete")
 })
 
-test("attributes change (model/agent/revert) keeps status and completeness; refetch debounced", async () => {
+test("selected model/agent attributes keep status and completeness; refetch debounced", async () => {
   const { port, clock, controller, published } = await started(family(), ["C"])
   const before = port.count("get:C")
   const count = published.length
