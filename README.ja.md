@@ -14,10 +14,15 @@ OpenCode 2.5.1 の TUI Plugin として、同じ Root Session に属する Agent
 
 ## まず試す
 
-この package は private で、npm には公開していません。ローカル checkout を使い、
-[OpenCode TUI Plugin の説明](https://opencode.ai/docs/build/plugins/cli/)に従って
+次に作成される GitHub Release に合わせて、この package を
+`@yohi/opencode-agent-graph` として GitHub Packages に private で公開します。
+公開後は、
+`@yohi` scope の registry を `https://npm.pkg.github.com` に設定し、
+package を読む権限のある token で認証して npm install するか、
+ローカル checkout を使ってください。どちらの場合も
+[OpenCode TUI Plugin の説明](https://opencode.ai/docs/build/plugins/cli/)に従い、
 OpenCode 2.5.1 の TUI Plugin として設定してください。Plugin ID は
-`opencode-agent-graph`、公開する package entry は `./tui` です。
+`opencode-agent-graph`、package entry は `./tui` です。
 
 Session を開いて `/agent-graph` を実行するか、command palette から
 **Agent Graph: open session tree** を選んでください。Native Panel に Session Tree が表示されます。
@@ -51,8 +56,10 @@ Panel に focus がある間、矢印キーで Session を選び、`Enter` で�
 
 Release Please が Conventional Commits に基づき、CHANGELOG、version 更新、tag、
 GitHub Release を管理します。対象 branch は `master` です。root manifest の初期 version は
-`0.1.0` です。この workflow は private package を npm 等の registry に公開しません。
-この変更の準備中に Release は作成していません。
+`0.1.0` です。新しい GitHub Release の作成時に、その version を
+GitHub Packages に公開します。
+package は private のため、取得には `read:packages` 権限のある token が必要です。
+既存 Release は再公開しません。この変更の準備中に Release は作成していません。
 
 ## 開発
 

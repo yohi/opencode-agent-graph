@@ -11,10 +11,14 @@ summary for agents under the same Root Session in OpenCode 2.5.1.
 
 ## Quick Start
 
-This package is private and is not published to npm. Use a local checkout and
-configure it as an OpenCode 2.5.1 TUI plugin, following the
+This package will be published privately to GitHub Packages as
+`@yohi/opencode-agent-graph` on the next newly created GitHub Release. After
+publication, install it with npm after configuring access to
+the `@yohi` scope on `https://npm.pkg.github.com` and authenticating with a
+token that can read the package, or use a local checkout. Configure either
+installation as an OpenCode 2.5.1 TUI plugin, following the
 [OpenCode TUI plugin documentation](https://opencode.ai/docs/build/plugins/cli/).
-The plugin ID is `opencode-agent-graph`; its public package entry is `./tui`.
+The plugin ID is `opencode-agent-graph`; its package entry is `./tui`.
 
 Open a session and run `/agent-graph`, or choose **Agent Graph: open session
 tree** from the command palette. The Native Panel displays the session tree.
@@ -57,9 +61,10 @@ Detailed behavior and acceptance status are recorded in
 
 Release Please manages the changelog, version updates, tags, and GitHub
 Releases from Conventional Commits on `master`. The root manifest uses
-`0.1.0` as its initial version baseline. This workflow does not publish the
-private package to npm or another registry. No release is created while this
-change is being prepared.
+`0.1.0` as its initial version baseline. A newly created GitHub Release
+publishes that version to GitHub Packages. The package remains private; access
+requires a token with `read:packages`. Existing releases are not republished.
+No release is created while this change is being prepared.
 
 ## Development
 

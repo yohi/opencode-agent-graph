@@ -26,7 +26,8 @@ npm pack --dry-run --ignore-scripts
 ```
 
 The package dry run inspects the package contents; it does not publish the
-package. This repository's package is private.
+package. The published GitHub Packages package is private and requires
+authenticated access.
 
 When changing Markdown, validate headings, relative links, language parity,
 and the applicable `markdownlint-cli2` rules. When changing GitHub Actions
@@ -57,9 +58,11 @@ Release Please PR before its checks run. Pending, skipped, or unrun checks are
 not passing checks.
 
 The root manifest starts at `0.1.0`; the configured bootstrap boundary excludes
-pre-adoption history from initial release notes. This workflow does not publish
-the private npm package or upload release assets. Do not run it to test the
-integration; no release is created as part of this change.
+pre-adoption history from initial release notes. When a new GitHub Release is
+created, the workflow publishes the matching package version privately to
+GitHub Packages. Existing releases are not republished. Do not run it to test
+the integration; no release is created as part of this change. The workflow
+does not upload release assets.
 
 ## Documentation Sources
 
