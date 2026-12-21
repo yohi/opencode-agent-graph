@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import type { JSX } from "@opentui/solid"
-import type { Controller } from "./controller.ts"
+import type { Controller, NavigationProof } from "./controller.ts"
 import { canHandlePanelKey } from "./presentation.ts"
 import { summarize } from "./tree.ts"
 import { supportsHost } from "./types.ts"
@@ -93,8 +93,6 @@ export function summaryLines(snapshot: GraphSnapshot, ascii: boolean): string[] 
     if (snapshot.reason !== undefined) parts.push(snapshot.reason)
     lines.push(parts.join(sep))
   }
-  const background = snapshot.backgroundRunningOwners?.length ?? 0
-  if (background > 0) lines.push(`Background jobs: ${background} session${background === 1 ? "" : "s"}`)
   return lines
 }
 
@@ -103,6 +101,31 @@ export function closeOwnPanel(panel: Pick<UI["panel"], "current" | "close">): bo
     if (!isOwnPanel(panel.current()?.name)) return false
     panel.close()
     return true
+  } catch {
+    return false
+  }
+}
+
+/** Required public runtime surface; experimental job APIs are intentionally optional. */
+export function hasRequiredCapabilities(context: unknown): boolean {
+  try {
+    if (typeof context !== "object" || context === null) return false
+    const c = context as Record<string, any>
+    return (
+      typeof c.client?.session?.get === "function" &&
+      typeof c.client?.session?.list === "function" &&
+      typeof c.client?.session?.active === "function" &&
+      typeof c.data?.listen === "function" &&
+      typeof c.data?.session?.message?.list === "function" &&
+      typeof c.data?.session?.message?.sync === "function" &&
+      typeof c.ui?.slot === "function" &&
+      typeof c.ui?.panel?.open === "function" &&
+      typeof c.ui?.panel?.close === "function" &&
+      typeof c.ui?.panel?.current === "function" &&
+      typeof c.ui?.router?.current === "function" &&
+      typeof c.ui?.router?.navigate === "function" &&
+      typeof c.keymap?.layer === "function"
+    )
   } catch {
     return false
   }
@@ -172,7 +195,8 @@ export function captureNavigation(
 }
 
 export type NavigateDeps = {
-  canNavigate(id: SessionId): Promise<boolean>
+  canNavigate(id: SessionId): Promise<NavigationProof | undefined>
+  proofValid(proof: NavigationProof): boolean
   /** Same selection, generation, lease and route as captured. */
   stillCurrent(capture: NavigationCapture): boolean
   navigate(destination: { readonly type: "session"; readonly sessionID: SessionId }): void
@@ -180,8 +204,8 @@ export type NavigateDeps = {
 
 export async function navigateSelected(capture: NavigationCapture, deps: NavigateDeps): Promise<NavigationResult> {
   try {
-    const ok = await deps.canNavigate(capture.id)
-    if (!ok) return "rejected"
+    const proof = await deps.canNavigate(capture.id)
+    if (!proof || proof.id !== capture.id || !deps.proofValid(proof)) return "rejected"
     if (!deps.stillCurrent(capture)) return "stale"
     deps.navigate({ type: "session", sessionID: capture.id })
     return "navigated"
@@ -235,6 +259,7 @@ export function registerPlugin(context: Context, deps: RegisterDeps): (() => voi
     }
     return undefined
   }
+  if (!hasRequiredCapabilities(context)) return undefined
 
   const ui = context.ui
   let active = true

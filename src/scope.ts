@@ -128,7 +128,7 @@ export async function resolveMembership(
     generation,
     rootID: root.id,
     projectID: root.projectID,
-    rootLocationKey: root.locationKey,
+    ...(root.locationKey === undefined ? {} : { rootLocationKey: root.locationKey }),
   }
 
   // Phase 2: bounded BFS over explicit parentID children.

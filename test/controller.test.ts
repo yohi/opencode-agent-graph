@@ -68,7 +68,6 @@ class FakePort implements ReadPort {
   listeners = new Set<(e: ReadEvent) => void>()
   unsubscribed = 0
   signals: AbortSignal[] = []
-  owners: readonly string[] | undefined = undefined
   cache = new Map<string, SessionMessages>()
   activeImpl?: (signal: AbortSignal) => Promise<ReadonlySet<string>>
   getImpl?: (id: string, signal: AbortSignal) => Promise<SessionRecord>
@@ -104,9 +103,10 @@ class FakePort implements ReadPort {
     this.log.push(`sync:${id}`)
     if (this.syncImpl) return this.syncImpl(id)
   }
-  runningJobOwners(root: string): readonly string[] | undefined {
+  /** Legacy hook retained only to assert that the optional Job cache is never queried. */
+  runningJobOwners(root: string): undefined {
     this.log.push(`jobs:${root}`)
-    return this.owners
+    return undefined
   }
   subscribe(listener: (e: ReadEvent) => void): () => void {
     this.log.push("subscribe")
@@ -257,6 +257,74 @@ test("time contradiction => unknown and re-read", async () => {
   port.emit({ kind: "execution", sessionID: "C", state: "succeeded", at: 400 })
   assert.equal(statuses(controller.snapshot()).C, "unknown")
   assert.equal(port.count("active"), before + 1)
+})
+
+test("same active ID loses old run projections until a new execution start is observed", async () => {
+  const world = [rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })]
+  const { port, clock, controller } = await started(world, ["C"])
+  clock.t = 300
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [
+      {
+        messageID: "run-a",
+        model: { providerID: "p", modelID: "old" },
+        createdAt: 110,
+        tools: [{ id: "tool-a", name: "old-tool", state: "running", createdAt: 120 }],
+      },
+    ],
+  })
+  port.emit({ kind: "execution", sessionID: "C", state: "started", at: 100 })
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "current-observed")
+
+  clock.advance(LIMITS.activeIntervalMs)
+  await flush()
+  const afterActiveOnly = controller.snapshot().nodes.find((node) => node.id === "C")
+  assert.equal(afterActiveOnly?.currentStatus, "running")
+  assert.equal(afterActiveOnly?.modelProvenance, "last-observed")
+  assert.deepEqual(afterActiveOnly?.tools, [])
+  assert.equal(afterActiveOnly?.elapsedMs, undefined)
+
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [
+      {
+        messageID: "run-b",
+        model: { providerID: "p", modelID: "new" },
+        createdAt: 5220,
+        tools: [{ id: "tool-b", name: "new-tool", state: "running", createdAt: 5230 }],
+      },
+    ],
+  })
+  port.emit({ kind: "execution", sessionID: "C", state: "started", at: 5200 })
+  const afterNewStart = controller.snapshot().nodes.find((node) => node.id === "C")
+  assert.equal(afterNewStart?.modelProvenance, "current-observed")
+  assert.deepEqual(afterNewStart?.observedModel, { providerID: "p", modelID: "new" })
+  assert.deepEqual(afterNewStart?.tools.map((tool) => tool.id), ["tool-b"])
+  assert.equal(afterNewStart?.elapsedMs, 100)
+})
+
+test("revert event immediately hides message projections until a post-event sync succeeds", async () => {
+  const world = [rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })]
+  const { port, clock, controller } = await started(world, ["C"])
+  clock.t = 300
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a1", model: { providerID: "p", modelID: "old" }, createdAt: 110, tools: [] }],
+  })
+  port.emit({ kind: "execution", sessionID: "C", state: "started", at: 100 })
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "current-observed")
+  const sync = deferred<void>()
+  port.syncImpl = () => sync.promise
+  port.emit({ kind: "revert", sessionID: "C", state: "staged", boundaryID: "a1" })
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+  assert.deepEqual(controller.snapshot().nodes.find((node) => node.id === "C")?.tools, [])
+
+  port.cache.set("C", { boundaryKnown: true, assistants: [] })
+  controller.observe("C")
+  sync.resolve()
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
 })
 
 test("TTL 15000ms without a newer success => stale/unknown", async () => {
@@ -471,27 +539,27 @@ test("hung active request: deadline 5s ends it, next tick starts only after", as
   assert.equal(port.count("active"), 3)
 })
 
-test("navigation guard: valid selected => true", async () => {
+test("navigation guard: valid selected => proof", async () => {
   const { controller } = await started()
-  assert.equal(await controller.canNavigate("G"), true)
-  assert.equal(await controller.canNavigate("R"), true)
+  assert.ok(await controller.canNavigate("G"))
+  assert.ok(await controller.canNavigate("R"))
 })
 
 test("navigation guard: out of scope / deleted / read fail / parent or project mismatch => false", async () => {
   const { port, controller } = await started([...family(), rec("X")])
-  assert.equal(await controller.canNavigate("X"), false)
-  assert.equal(await controller.canNavigate("NOPE"), false)
+  assert.equal(await controller.canNavigate("X"), undefined)
+  assert.equal(await controller.canNavigate("NOPE"), undefined)
   port.world = port.world.filter((r) => r.id !== "G")
-  assert.equal(await controller.canNavigate("G"), false)
+  assert.equal(await controller.canNavigate("G"), undefined)
   port.world = [...family().filter((r) => r.id !== "G"), rec("G", "S")]
-  assert.equal(await controller.canNavigate("G"), false)
+  assert.equal(await controller.canNavigate("G"), undefined)
   port.world = [...family().filter((r) => r.id !== "C"), rec("C", "R", { projectID: "P2" })]
-  assert.equal(await controller.canNavigate("G"), false)
+  assert.equal(await controller.canNavigate("G"), undefined)
   port.world = family()
   port.getImpl = async () => {
     throw new Error("fail")
   }
-  assert.equal(await controller.canNavigate("C"), false)
+  assert.equal(await controller.canNavigate("C"), undefined)
 })
 
 test("navigation guard: generation change while checking => false", async () => {
@@ -501,7 +569,58 @@ test("navigation guard: generation change while checking => false", async () => 
   const result = controller.canNavigate("G")
   port.emit({ kind: "connected" })
   gate.resolve(rec("G", "C"))
-  assert.equal(await result, false)
+  assert.equal(await result, undefined)
+})
+
+test("navigation proof is invalidated synchronously by a scoped deletion during ancestor reads", async () => {
+  const { port, controller } = await started()
+  const gate = deferred<SessionRecord>()
+  port.getImpl = async (id) => {
+    if (id === "G") return rec("G", "C")
+    if (id === "C") return gate.promise
+    return rec("R")
+  }
+  const proof = controller.canNavigate("G")
+  await flush()
+  port.emit({ kind: "structure", sessionID: "G", action: "deleted" })
+  gate.resolve(rec("C", "R"))
+  assert.equal(await proof, undefined)
+})
+
+test("navigation proof issued before a scoped move is immediately invalid", async () => {
+  const { port, controller } = await started()
+  const proof = await controller.canNavigate("G")
+  assert.ok(proof)
+  assert.equal(controller.navigationValid(proof), true)
+  port.emit({ kind: "structure", sessionID: "C", action: "changed" })
+  assert.equal(controller.navigationValid(proof), false)
+})
+
+test("unrelated structure event does not invalidate navigation proof", async () => {
+  const { port, controller } = await started()
+  const proof = await controller.canNavigate("G")
+  assert.ok(proof)
+  port.emit({ kind: "structure", sessionID: "Z", parentID: "OTHER", action: "created" })
+  port.emit({ kind: "structure", sessionID: "Z", action: "deleted" })
+  assert.equal(controller.navigationValid(proof), true)
+})
+
+test("a child creation under a verified member invalidates the current navigation proof", async () => {
+  const { port, controller } = await started()
+  const proof = await controller.canNavigate("G")
+  assert.ok(proof)
+  port.emit({ kind: "structure", sessionID: "NEW", parentID: "C", action: "created" })
+  assert.equal(controller.navigationValid(proof), false)
+})
+
+test("a conflicting membership refresh invalidates an already issued navigation proof", async () => {
+  const { port, controller } = await started()
+  const proof = await controller.canNavigate("G")
+  assert.ok(proof)
+  port.world = family().filter((record) => record.id !== "G")
+  controller.refresh()
+  await flush()
+  assert.equal(controller.navigationValid(proof), false)
 })
 
 test("navigation guard: 5s per read deadline => false", async () => {
@@ -510,7 +629,7 @@ test("navigation guard: 5s per read deadline => false", async () => {
   const result = controller.canNavigate("G")
   await flush()
   clock.advance(LIMITS.requestDeadlineMs)
-  assert.equal(await result, false)
+  assert.equal(await result, undefined)
 })
 
 test("observe: selected node sync first, max 1 in flight, only the latest queued", async () => {
@@ -538,6 +657,7 @@ test("observe: cache sync past its deadline degrades and does not stack new sync
   clock.t = 300
   controller.refresh()
   await flush()
+  port.emit({ kind: "execution", sessionID: "C", state: "started", at: 100 })
   assert.equal(controller.snapshot().nodes[1]?.modelProvenance, "current-observed")
   const hung = deferred<void>()
   port.syncImpl = () => hung.promise
@@ -552,15 +672,12 @@ test("observe: cache sync past its deadline degrades and does not stack new sync
   assert.deepEqual(port.log.filter((l) => l.startsWith("sync:")), ["sync:C", "sync:R"])
 })
 
-test("background job owners are limited to the scope and omitted when unknown", async () => {
+test("optional background jobs stay hidden and cause no job read", async () => {
   const { port, controller } = await started()
-  assert.equal("backgroundRunningOwners" in controller.snapshot(), false)
-  port.owners = ["C", "ELSEWHERE", "G"]
   controller.refresh()
   await flush()
-  assert.deepEqual(controller.snapshot().backgroundRunningOwners, ["C", "G"])
-  assert.ok(port.log.includes("jobs:R"))
-  // a running job owner is not the same as the owner itself running
+  assert.equal("backgroundRunningOwners" in controller.snapshot(), false)
+  assert.equal(port.log.some((line) => line.startsWith("jobs:")), false)
   assert.equal(statuses(controller.snapshot()).C, "idle")
 })
 
@@ -578,7 +695,7 @@ test("dispose stops everything and later acquire is a no-op", async () => {
   release()
   controller.refresh()
   controller.observe("C")
-  assert.equal(await controller.canNavigate("C"), false)
+  assert.equal(await controller.canNavigate("C"), undefined)
   assert.equal(port.log.length, before)
 })
 

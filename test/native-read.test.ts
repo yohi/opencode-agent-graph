@@ -7,6 +7,14 @@ import type { Clock } from "../src/types.ts"
 
 type Context = Plugin.Context
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
 const SECRET_DIR = "/synthetic/secret-dir"
 
 function rawSession(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -69,8 +77,18 @@ test("locationKey is a stable opaque key distinguishing directories", () => {
   assert.ok(a && b && c)
   assert.equal(a.locationKey, b.locationKey)
   assert.notEqual(a.locationKey, c.locationKey)
-  assert.ok(a.locationKey.length > 0)
-  assert.ok(!a.locationKey.includes("synthetic"))
+  assert.ok(a.locationKey!.length > 0)
+  assert.ok(!a.locationKey!.includes("synthetic"))
+})
+
+test("missing location is retained as unknown and workspace identity is not used", () => {
+  const missing = projectSession(rawSession({ location: undefined }))
+  const a = projectSession(rawSession({ location: { directory: "/same", workspaceID: "work-a" } }))
+  const b = projectSession(rawSession({ location: { directory: "/same", workspaceID: "work-b" } }))
+  assert.ok(missing && a && b)
+  assert.ok(a.locationKey && b.locationKey)
+  assert.equal(missing.locationKey, undefined)
+  assert.equal(a.locationKey, b.locationKey)
 })
 
 test("fork without parentID projects as root; fork is not a parent", () => {
@@ -103,7 +121,6 @@ test("projectSession rejects invalid input without coercion", () => {
     rawSession({ parentID: 7 }),
     rawSession({ projectID: undefined }),
     rawSession({ projectID: "" }),
-    rawSession({ location: undefined }),
     rawSession({ location: { directory: "" } }),
     rawSession({ location: "dir" }),
     rawSession({ time: undefined }),
@@ -378,8 +395,6 @@ const ALLOWED_PATHS = new Set([
   "data.session.message",
   "data.session.message.list",
   "data.session.message.sync",
-  "data.job",
-  "data.job.list",
 ])
 
 function assertOnlyAllowed(spy: ReturnType<typeof readContext>) {
@@ -516,6 +531,57 @@ test("read port messages: boundary unknown when revert target is missing, sessio
   unsubscribe()
 })
 
+test("revert stages invalidate late reads and require a post-boundary sync before projection", async () => {
+  const late = deferred<unknown>()
+  const current = rawSession({ id: "R", revert: { messageID: "a2" } })
+  const spy = readContext({
+    get: async () => late.promise,
+    messages: () => [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)],
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  const oldRead = port.get("R", new AbortController().signal)
+  spy.emit({ id: "e1", type: "session.revert.staged", data: { sessionID: "R", revert: { messageID: "a2" } } })
+  late.resolve(current)
+  await oldRead
+  assert.deepEqual(port.messages("R"), { assistants: [], boundaryKnown: false })
+
+  const latePage = deferred<unknown>()
+  const listSpy = readContext({ list: async () => latePage.promise })
+  const listPort = createReadPort(listSpy.context)
+  listPort.subscribe(() => {})
+  const oldList = listPort.children("R", undefined, new AbortController().signal)
+  listSpy.emit({ id: "e-list", type: "session.revert.staged", data: { sessionID: "C", revert: { messageID: "a2" } } })
+  latePage.resolve({ data: [rawSession({ id: "C", parentID: "R", revert: { messageID: "a2" } })], cursor: {} })
+  await oldList
+  assert.deepEqual(listPort.messages("C"), { assistants: [], boundaryKnown: false })
+
+  const syncGate = deferred<void>()
+  let postCommit: unknown = current
+  spy.calls.length = 0
+  const syncContext = readContext({
+    get: async () => postCommit,
+    messages: () => [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)],
+    sync: () => syncGate.promise,
+  })
+  const syncedPort = createReadPort(syncContext.context)
+  syncedPort.subscribe(() => {})
+  await syncedPort.get("R", new AbortController().signal)
+  const sync = syncedPort.syncMessages("R")
+  syncContext.emit({ id: "e2", type: "session.revert.committed", data: { sessionID: "R" } })
+  postCommit = rawSession({ id: "R" })
+  delete (postCommit as Record<string, unknown>).revert
+  syncGate.resolve()
+  await sync
+  assert.deepEqual(syncedPort.messages("R"), { assistants: [], boundaryKnown: false })
+
+  await syncedPort.get("R", new AbortController().signal)
+  await syncedPort.syncMessages("R")
+  const afterCommit = syncedPort.messages("R")
+  assert.equal(afterCommit.boundaryKnown, true)
+  assert.deepEqual(afterCommit.assistants.map((assistant) => assistant.messageID), ["a1", "a2", "a3"])
+})
+
 test("read port messages: children pages also record revert boundaries", async () => {
   const spy = readContext({
     list: async () => ({ data: [rawSession({ id: "C", parentID: "R", revert: undefined })], cursor: {} }),
@@ -560,42 +626,14 @@ test("read port syncMessages delegates to the public message cache sync only", a
   assertOnlyAllowed(spy)
 })
 
-test("read port runningJobOwners: running job owners only, no job content", () => {
-  const spy = readContext({
-    job: {
-      list: () => [
-        { kind: "subagent", id: "j1", sessionID: "C", childSessionID: "G", status: "running", agent: "x", description: SECRET, time: { started: 1 } },
-        { kind: "shell", id: "j2", sessionID: "R", status: "running", shellID: "s", command: SECRET, time: { started: 1 } },
-        { kind: "shell", id: "j3", sessionID: "S", status: "completed", shellID: "s", command: SECRET, time: { started: 1 } },
-        { kind: "codemode", id: "j4", sessionID: "C", status: "running", time: { started: 1 } },
-      ],
-    },
-  })
-  const owners = createReadPort(spy.context).runningJobOwners("R")
-  assert.deepEqual(owners, ["C", "R"])
-  assert.deepEqual(spy.calls, [{ path: "data.job.list", args: ["R"] }])
+test("optional Job cache is not queried", async () => {
+  const spy = readContext({ job: { list: () => { throw new Error(SECRET) } }, get: async () => rawRoot() })
+  const port = createReadPort(spy.context)
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+  assert.ok(!spy.accessed.has("data.job"))
+  assert.ok(!spy.accessed.has("data.job.list"))
   assertOnlyAllowed(spy)
-})
-
-test("read port runningJobOwners: missing / throwing / malformed job API => undefined", () => {
-  const variants: ReadHandlers[] = [
-    { job: undefined },
-    { job: {} },
-    {
-      job: {
-        list: () => {
-          throw new Error(SECRET)
-        },
-      },
-    },
-    { job: { list: () => "nope" } },
-    { job: { list: () => [{ id: "j", sessionID: "", status: "running" }] } },
-    { job: { list: () => [{ id: "j", sessionID: "C", status: "sleeping" }] } },
-  ]
-  for (const handlers of variants) {
-    const spy = readContext(handlers)
-    assert.equal(createReadPort(spy.context).runningJobOwners("R"), undefined, JSON.stringify(handlers))
-  }
 })
 
 test("read port subscribe: strict mapping of public events to ReadEvents", () => {
@@ -629,7 +667,7 @@ test("read port subscribe: strict mapping of public events to ReadEvents", () =>
     { kind: "structure", sessionID: "C", action: "changed" },
     { kind: "structure", sessionID: "C", action: "attributes" },
     { kind: "structure", sessionID: "C", action: "attributes" },
-    { kind: "structure", sessionID: "C", action: "attributes" },
+    { kind: "revert", sessionID: "C", state: "cleared" },
     { kind: "execution", sessionID: "C", state: "started", at: 700 },
     { kind: "execution", sessionID: "C", state: "succeeded", at: 700 },
     { kind: "execution", sessionID: "C", state: "failed", at: 700 },

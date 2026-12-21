@@ -10,7 +10,7 @@ function node(id: string, parentID?: string, extra: Partial<GraphNode> = {}): Gr
     modelProvenance: "unknown",
     currentStatus: "idle",
     tools: [],
-    crossLocation: false,
+    locationRelation: "unknown",
     ...extra,
   }
 }

@@ -121,7 +121,9 @@ export function AgentGraphPanel(props: {
     setNotice(undefined)
     void navigateSelected(capture, {
       canNavigate: (id) => props.controller.canNavigate(id),
+      proofValid: (proof) => props.controller.navigationValid(proof),
       stillCurrent: (c) =>
+        keysEnabled() &&
         alive &&
         leaseSession === c.routeSessionID &&
         isOwnPanel(props.input.name) &&

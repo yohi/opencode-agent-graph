@@ -57,11 +57,12 @@ Panel を閉じる・Escape・リサイズは OpenCode Host の操作に従い�
 | `[current]` / `[last]` | 現在の実行 / 直近の過去の実行で観測したモデル |
 | `[selected]` | Session に設定されたモデル（観測値ではありません） |
 | `[unknown] model ?` | モデルを確認できない |
+| `cross-location` / `location unknown` | Root とは異なる公開 directory / 比較根拠なし。パス自体は表示しません |
+| `tools: N running` / `tools: ?` | 現在の実行に帰属できる稼働 Tool 数 / 根拠不足 |
 | `Loading…` | 取得中 |
 | `Snapshot: partial` | 上限・失敗・途中の構造変更などで一部のみ取得 |
 | `Activity: stale` | 稼働状態の最後の取得成功から 15 秒以上経過、または直近の取得失敗 |
 | `Unknown · <理由>` | Root を確定できない等。理由は固定の分類のみ表示 |
-| `Background jobs: N sessions` | Background Job が稼働中の Session 数（実験的 API による補助表示） |
 
 Panel の幅（Host が渡す列数）が 40 列未満ではモデル等の詳細行を省略して Agent と状態を優先し、24 列未満では Summary のみを表示します。選択中の行は背景色で強調します。
 

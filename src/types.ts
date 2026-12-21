@@ -31,17 +31,18 @@ export type Reason =
   | "INCONSISTENT"
   | "UNSUPPORTED_HOST"
 export type ModelRef = { providerID: string; modelID: string }
+export type LocationRelation = "same-directory" | "different-directory" | "unknown"
 export type Scope = {
   generation: number
   rootID: SessionId
   projectID: string
-  rootLocationKey: string
+  rootLocationKey?: string
 }
 export type SessionRecord = {
   id: SessionId
   parentID?: SessionId
   projectID: string
-  locationKey: string
+  locationKey?: string
   agent?: string
   selectedModel?: ModelRef
   createdAt?: number
@@ -89,7 +90,8 @@ export type GraphNode = {
   idleAt?: number
   elapsedMs?: number
   tools: readonly ToolObservation[]
-  crossLocation: boolean
+  locationRelation: LocationRelation
+  runningToolCount?: number
 }
 export type GraphEdge = { kind: "session-parent"; from: SessionId; to: SessionId }
 export type GraphSnapshot = {
@@ -100,7 +102,6 @@ export type GraphSnapshot = {
   activityFreshness: Freshness
   observedAt?: number
   reason?: Reason
-  backgroundRunningOwners?: readonly SessionId[]
 }
 export type TreeRow = {
   id: SessionId
@@ -111,6 +112,7 @@ export type TreeRow = {
 }
 export type ReadEvent =
   | { kind: "connected" }
+  | { kind: "revert"; sessionID: SessionId; state: "staged" | "cleared" | "committed"; boundaryID?: string }
   | {
       kind: "structure"
       sessionID: SessionId
@@ -134,7 +136,6 @@ export type ReadPort = {
   active(signal: AbortSignal): Promise<ReadonlySet<SessionId>>
   messages(id: SessionId): SessionMessages
   syncMessages(id: SessionId): Promise<void>
-  runningJobOwners(root: SessionId): readonly SessionId[] | undefined
   subscribe(listener: (event: ReadEvent) => void): () => void
 }
 export type Clock = {

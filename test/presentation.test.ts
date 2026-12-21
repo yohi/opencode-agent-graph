@@ -10,7 +10,7 @@ function mk(extra: Partial<GraphNode> = {}, depth = 0, isLast = true, anc: boole
     modelProvenance: "unknown",
     currentStatus: "running",
     tools: [],
-    crossLocation: false,
+    locationRelation: "unknown",
     ...extra,
   }
   return { id: node.id, depth, isLast, ancestorContinues: anc, node }
@@ -89,9 +89,26 @@ test("formatRow: provenance labels distinct; tools max 3", () => {
   assert.match(sel, /selected/)
   assert.match(unk, /unknown/)
   const tools = ["t1", "t2", "t3", "t4", "t5"].map((n) => ({ id: n, name: n, state: "running" as const }))
-  const td = d({ tools })
+  const td = d({ tools: tools.slice(0, 3), runningToolCount: tools.length })
   assert.ok(td.includes("t1") && td.includes("t3"))
   assert.ok(!td.includes("t4"))
+})
+
+test("formatRow: cross-location and unknown location/tool states are distinct at detail width", () => {
+  const different = formatRow(
+    mk({ locationRelation: "different-directory", runningToolCount: 2, tools: [{ id: "t", name: "edit", state: "running" }] }),
+    40,
+    false,
+  )
+  const unknown = formatRow(
+    mk({ locationRelation: "unknown" }),
+    40,
+    false,
+  )
+  assert.match(different.primary, /cross-location/)
+  assert.match(different.detail ?? "", /2 running.*edit/)
+  assert.match(unknown.primary, /location unknown/)
+  assert.match(unknown.detail ?? "", /tools: \?/)
 })
 
 test("formatRow sanitizes labels and connectors have ascii fallback", () => {

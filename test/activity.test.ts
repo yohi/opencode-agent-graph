@@ -121,6 +121,8 @@ test("elapsed: running busyAt=1000 now=4000 => 3000", () => {
     "fresh",
     new Map(),
     4000,
+    undefined,
+    new Map([["R", 1000]]),
   )
   assert.equal(s.nodes[0]?.elapsedMs, 3000)
   assert.equal(s.nodes[0]?.busyAt, 1000)
@@ -149,7 +151,7 @@ test("elapsed: missing / future / reversed are undefined", () => {
   }
 })
 
-test("elapsed: idle last run duration only when busy/idle are consistent", () => {
+test("elapsed: session timestamps alone do not establish a paired run", () => {
   const s = projectGraph(
     membership([rec("R", undefined, { busyAt: 1000, idleAt: 2500 })]),
     new Map([["R", "idle" as Status]]),
@@ -157,7 +159,7 @@ test("elapsed: idle last run duration only when busy/idle are consistent", () =>
     new Map(),
     9000,
   )
-  assert.equal(s.nodes[0]?.elapsedMs, 1500)
+  assert.equal(s.nodes[0]?.elapsedMs, undefined)
 })
 
 test("model: child's assistant after busyAt => current-observed with its tools", () => {
@@ -174,6 +176,8 @@ test("model: child's assistant after busyAt => current-observed with its tools",
     "fresh",
     observations,
     4000,
+    undefined,
+    new Map([["C", 1000]]),
   )
   const c = s.nodes.find((n) => n.id === "C")
   assert.equal(c?.modelProvenance, "current-observed")
@@ -186,6 +190,34 @@ test("model: child's assistant after busyAt => current-observed with its tools",
   assert.equal(r?.observedModel, undefined)
   assert.equal(r?.modelProvenance, "selected")
   assert.deepEqual(r?.tools, [])
+})
+
+test("new execution evidence is required again after an active-only observation", () => {
+  const records = [rec("C", undefined, { busyAt: 100, selectedModel: SEL })]
+  const running = new Map<string, Status>([["C", "running"]])
+  const messages = new Map([
+    ["C", obs([assistant("a-old", M1, 110, [tool("old", "running", 120)])])],
+  ])
+  const afterPoll = projectGraph(membership(records), running, "fresh", messages, 500, undefined, new Map())
+  assert.equal(afterPoll.nodes[0]?.currentStatus, "running")
+  assert.equal(afterPoll.nodes[0]?.modelProvenance, "last-observed")
+  assert.deepEqual(afterPoll.nodes[0]?.tools, [])
+  assert.equal(afterPoll.nodes[0]?.elapsedMs, undefined)
+
+  messages.set("C", obs([assistant("a-new", M2, 220, [tool("new", "running", 230)])]))
+  const afterStart = projectGraph(
+    membership(records),
+    running,
+    "fresh",
+    messages,
+    500,
+    undefined,
+    new Map([["C", 200]]),
+  )
+  assert.equal(afterStart.nodes[0]?.modelProvenance, "current-observed")
+  assert.deepEqual(afterStart.nodes[0]?.observedModel, M2)
+  assert.deepEqual(afterStart.nodes[0]?.tools.map((item) => item.id), ["new"])
+  assert.equal(afterStart.nodes[0]?.elapsedMs, 300)
 })
 
 test("model: only past assistants => last-observed, no current tools", () => {
@@ -280,20 +312,56 @@ test("model: other session's tools never become current", () => {
   assert.equal(s.nodes[1]?.modelProvenance, "unknown")
 })
 
-test("cross-location is derived from the root location key; partial reason kept", () => {
+test("location relation distinguishes different and unknown without changing membership", () => {
   const s = projectGraph(
-    membership([rec("R"), rec("C", "R", { locationKey: "L2" })], { completeness: "partial", reason: "LIMIT" }),
+    membership([rec("R", undefined, { locationKey: undefined }), rec("C", "R", { locationKey: undefined })], { completeness: "partial", reason: "LIMIT" }),
     new Map(),
     "unknown",
     new Map(),
     1,
   )
-  assert.deepEqual(
-    s.nodes.map((n) => n.crossLocation),
-    [false, true],
+  assert.deepEqual(s.nodes.map((n) => n.locationRelation), ["unknown", "unknown"])
+  const known = projectGraph(
+    membership([rec("R"), rec("C", "R", { locationKey: "L2" })]),
+    new Map(),
+    "unknown",
+    new Map(),
+    1,
   )
+  assert.deepEqual(known.nodes.map((n) => n.locationRelation), ["same-directory", "different-directory"])
   assert.equal(s.completeness, "partial")
   assert.equal(s.reason, "LIMIT")
+})
+
+test("current tool count and representative names differ from unknown", () => {
+  const messages = obs([
+    assistant("a", M2, 120, [
+      tool("1", "running", 121),
+      tool("2", "streaming", 122),
+      tool("3", "running", 123),
+      tool("4", "running", 124),
+      tool("5", "completed", 125),
+    ]),
+  ])
+  const known = projectGraph(
+    membership([rec("C", undefined, { busyAt: 100 })]),
+    new Map([["C", "running" as Status]]),
+    "fresh",
+    new Map([["C", messages]]),
+    200,
+    undefined,
+    new Map([["C", 100]]),
+  ).nodes[0]
+  const unknown = projectGraph(
+    membership([rec("C")]),
+    new Map([["C", "running" as Status]]),
+    "fresh",
+    new Map([["C", messages]]),
+    200,
+  ).nodes[0]
+  assert.equal(known?.runningToolCount, 4)
+  assert.deepEqual(known?.tools.map((item) => item.id), ["1", "2", "3"])
+  assert.equal(unknown?.runningToolCount, undefined)
 })
 
 test("unavailable membership projects an empty graph without scope", () => {
@@ -320,10 +388,9 @@ test("projection is pure: inputs untouched, output only contains contract fields
     "agent",
     "busyAt",
     "createdAt",
-    "crossLocation",
     "currentStatus",
-    "elapsedMs",
     "id",
+    "locationRelation",
     "modelProvenance",
     "observedModel",
     "tools",

@@ -30,13 +30,12 @@ function optional<T>(v: unknown, check: (v: unknown) => T | typeof BAD): T | und
 }
 
 /**
- * Opaque internal comparison key for a public LocationRef. The directory is hashed
- * (two independent 32-bit FNV-1a variants) so no path is retained in projected records.
+ * Opaque internal comparison key for a public LocationRef.directory. No path is retained.
  */
-function locationKey(location: unknown): string | undefined {
-  if (!isObj(location) || !isId(location.directory)) return undefined
-  if (location.workspaceID !== undefined && !isId(location.workspaceID)) return undefined
-  const source = `${location.directory}\u0000${location.workspaceID ?? ""}`
+function locationKey(location: unknown): string | undefined | typeof BAD {
+  if (location === undefined) return undefined
+  if (!isObj(location) || !isId(location.directory)) return BAD
+  const source = location.directory
   let a = 0x811c9dc5
   let b = 0x01000193
   for (let i = 0; i < source.length; i++) {
@@ -57,7 +56,7 @@ export function projectSession(value: unknown): SessionRecord | undefined {
   const { id, projectID, time } = value
   if (!isId(id) || !isId(projectID) || !isObj(time) || !isTime(time.created)) return undefined
   const key = locationKey(value.location)
-  if (key === undefined) return undefined
+  if (key === BAD) return undefined
 
   const parentID = optional(value.parentID, (v) => (isId(v) ? v : BAD))
   const agent = optional(value.agent, (v) => (isId(v) ? v : BAD))
@@ -72,7 +71,8 @@ export function projectSession(value: unknown): SessionRecord | undefined {
     return undefined
   }
 
-  const record: SessionRecord = { id, projectID, locationKey: key, createdAt: time.created }
+  const record: SessionRecord = { id, projectID, createdAt: time.created }
+  if (key !== undefined) record.locationKey = key
   if (parentID !== undefined && parentID !== BAD) record.parentID = parentID
   if (agent !== undefined && agent !== BAD) record.agent = agent
   if (selectedModel !== undefined && selectedModel !== BAD) record.selectedModel = selectedModel
@@ -127,7 +127,6 @@ export function createScopePort(context: Context): Pick<ReadPort, "get" | "child
 }
 
 const TOOL_STATES: readonly unknown[] = ["streaming", "running", "completed", "error"] satisfies ToolObservation["state"][]
-const JOB_STATES: readonly unknown[] = ["running", "completed", "error", "cancelled"]
 /** Bound for the adapter's revert-boundary memo (IDs only); oldest entries are dropped first. */
 const BOUNDARY_MEMO_LIMIT = LIMITS.nodes * 4
 
@@ -200,7 +199,7 @@ function projectMessages(items: unknown, revert: string | null): SessionMessages
 const STRUCTURE_CHANGED = new Set(["session.moved", "session.archived", "session.unarchived"])
 const REVERT_EVENTS = new Set(["session.revert.staged", "session.revert.cleared", "session.revert.committed"])
 /** Record attribute changes (selected model/agent, revert boundary): re-read only, no uncertainty. */
-const ATTRIBUTES_CHANGED = new Set(["session.agent.selected", "session.model.selected", ...REVERT_EVENTS])
+const ATTRIBUTES_CHANGED = new Set(["session.agent.selected", "session.model.selected"])
 const OBSERVATION = new Set([
   "session.step.started",
   "session.step.ended",
@@ -237,6 +236,11 @@ function projectEvent(details: unknown): ReadEvent | undefined {
   }
   if (type === "session.deleted") return { kind: "structure", sessionID, action: "deleted" }
   if (STRUCTURE_CHANGED.has(type)) return { kind: "structure", sessionID, action: "changed" }
+  if (REVERT_EVENTS.has(type)) {
+    const state = type.slice("session.revert.".length) as "staged" | "cleared" | "committed"
+    const boundary = isObj(data.revert) && isId(data.revert.messageID) ? data.revert.messageID : undefined
+    return boundary === undefined ? { kind: "revert", sessionID, state } : { kind: "revert", sessionID, state, boundaryID: boundary }
+  }
   if (ATTRIBUTES_CHANGED.has(type)) return { kind: "structure", sessionID, action: "attributes" }
   if (OBSERVATION.has(type)) return { kind: "observation", sessionID }
   let state: "started" | "succeeded" | "failed" | "interrupted" | "shutdown"
@@ -253,14 +257,19 @@ function projectEvent(details: unknown): ReadEvent | undefined {
 
 /**
  * Full read adapter over the public TUI context. Uses only client.session.get/list/active,
- * data.session.message.list/sync, data.job.list (experimental) and data.listen.
+ * data.session.message.list/sync and data.listen. Optional Job cache is not read.
  * No write, prompt or navigation API is touched; no raw payload is retained.
  */
 export function createReadPort(context: Context): ReadPort {
   const scope = createScopePort(context)
   /** Revert boundary per session learned from projected records: null = no revert. */
   const boundaries = new Map<SessionId, string | null>()
-  const remember = (record: SessionRecord) => {
+  const boundaryRevision = new Map<SessionId, number>()
+  const syncRevision = new Map<SessionId, number>()
+  let eventRevision = 0
+  const revision = (id: SessionId) => boundaryRevision.get(id) ?? 0
+  const remember = (record: SessionRecord, expectedRevision: number) => {
+    if (revision(record.id) !== expectedRevision) return
     boundaries.delete(record.id)
     boundaries.set(record.id, record.revertMessageID ?? null)
     if (boundaries.size > BOUNDARY_MEMO_LIMIT) {
@@ -270,13 +279,15 @@ export function createReadPort(context: Context): ReadPort {
   }
   return {
     async get(id, signal) {
+      const expectedRevision = revision(id)
       const record = await scope.get(id, signal)
-      remember(record)
+      remember(record, expectedRevision)
       return record
     },
     async children(parent, cursor, signal) {
+      const expectedRevision = eventRevision
       const page = await scope.children(parent, cursor, signal)
-      for (const record of page.records) remember(record)
+      if (eventRevision === expectedRevision) for (const record of page.records) remember(record, revision(record.id))
       return page
     },
     async active(signal) {
@@ -292,6 +303,7 @@ export function createReadPort(context: Context): ReadPort {
     messages(id) {
       const revert = boundaries.get(id)
       if (revert === undefined) return UNKNOWN_MESSAGES
+      if (revision(id) > 0 && syncRevision.get(id) !== revision(id)) return UNKNOWN_MESSAGES
       try {
         return projectMessages(context.data.session.message.list(id), revert)
       } catch {
@@ -299,31 +311,24 @@ export function createReadPort(context: Context): ReadPort {
       }
     },
     async syncMessages(id) {
+      const expectedRevision = revision(id)
       await context.data.session.message.sync(id)
-    },
-    runningJobOwners(root) {
-      try {
-        const job: unknown = context.data.job
-        if (!isObj(job) || typeof job.list !== "function") return undefined
-        const jobs: unknown = (job.list as (id: string) => unknown)(root)
-        if (!Array.isArray(jobs)) return undefined
-        const owners: SessionId[] = []
-        for (const item of jobs) {
-          if (!isObj(item) || !isId(item.sessionID) || !JOB_STATES.includes(item.status)) return undefined
-          if (item.status === "running" && !owners.includes(item.sessionID)) owners.push(item.sessionID)
-        }
-        return owners
-      } catch {
-        return undefined
-      }
+      if (revision(id) === expectedRevision && expectedRevision > 0) syncRevision.set(id, expectedRevision)
     },
     subscribe(listener) {
       return context.data.listen(({ details }) => {
         const event = projectEvent(details)
         if (!event) return
         // A revert change or deletion makes the remembered boundary unconfirmed until re-read.
-        if (event.kind === "structure" && (event.action === "deleted" || REVERT_EVENTS.has(details.type))) {
+        if (event.kind === "structure" && event.action === "deleted") {
           boundaries.delete(event.sessionID)
+          syncRevision.delete(event.sessionID)
+        }
+        if (event.kind === "revert") {
+          eventRevision++
+          boundaryRevision.set(event.sessionID, revision(event.sessionID) + 1)
+          boundaries.delete(event.sessionID)
+          syncRevision.delete(event.sessionID)
         }
         try {
           listener(event)

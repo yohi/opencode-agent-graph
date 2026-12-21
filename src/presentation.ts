@@ -113,11 +113,23 @@ export function formatRow(row: TreeRow, width: number, ascii: boolean): { primar
   const agent = label(node.agent ?? "", ascii) || "agent"
   const head = prefix(row, ascii) + agent
   if (width < 24) return { primary: truncate(head, width, ascii) }
-  const primary = truncate(`${head} ${statusText(node)}`, width, ascii)
+  const relation =
+    node.locationRelation === "different-directory"
+      ? "cross-location"
+      : node.locationRelation === "unknown"
+        ? "location unknown"
+        : ""
+  const primary = truncate(
+    `${prefix(row, ascii)}${width >= 40 && relation ? `${relation} ` : ""}${agent} ${statusText(node)}`,
+    width,
+    ascii,
+  )
   if (width < 40) return { primary }
-  const parts = [modelText(node, ascii)]
+  const parts: string[] = []
+  parts.push(modelText(node, ascii))
   if (node.elapsedMs !== undefined) parts.push(elapsed(node.elapsedMs))
   const tools = node.tools.slice(0, 3).map((t) => label(t.name, ascii))
-  if (tools.length > 0) parts.push(`tools: ${tools.join(",")}`)
+  if (node.runningToolCount === undefined) parts.push("tools: ?")
+  else parts.push(`tools:${node.runningToolCount} running${tools.length > 0 ? ` ${tools.join(",")}` : ""}`)
   return { primary, detail: truncate(parts.join(ascii ? " | " : " \u00b7 "), width, ascii) }
 }

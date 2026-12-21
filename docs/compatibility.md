@@ -14,22 +14,18 @@
 | 型定義 | `@opencode/plugin` / `@opencode/client` / `@opencode/theme` 2.5.1 |
 | UI 基盤 | OpenTUI 0.9.13（`@opentui/core`, `@opentui/solid`） |
 | solid-js | 1.9.17 |
-| 本リポジトリ | `@yohi/opencode-agent-graph` 0.1.0、branch `feature/native-panel-mvp`、HEAD `6b9f9d7`（final-review 修正後、本書の更新前） |
+| 本リポジトリ | `@yohi/opencode-agent-graph` 0.1.0、branch `feature/native-panel-mvp`、baseline HEAD `82885859a8f694c1c2644784bdc1e5e23a7f4065`（今回の差分は未 commit） |
 | 実機 Host の起動 | なし（未承認） |
 
 ## 2. 実行したコマンドと結果
 
 | コマンド | 結果 |
 |---|---|
-| `npm test` | tests 147 / pass 147 / fail 0 / skipped 0 |
+| `npm test` | tests 162 / pass 162 / fail 0 / skipped 0 |
 | `npm run typecheck` | `tsc --noEmit` がエラー無しで終了 |
-| `npm pack --dry-run --ignore-scripts` | total files 15、package size 30.0 kB、unpacked 94.5 kB |
+| `npm pack --dry-run --ignore-scripts` | NOT_RUN（今回の差分では未実行） |
 
-`npm pack` の同梱物は `LICENSE`、`README.md`、`package.json`、`docs/compatibility.md`、`src/` 配下 11 ファイル
-（activity.ts, controller.ts, native-read.ts, panel.tsx, presentation.ts,
-registration.ts, scope.ts, sidebar.tsx, tree.ts, tui.tsx, types.ts）です。
-`package.json` の `files` に列挙した `docs/compatibility.md` が同梱されることを確認しています（section 5）。
-`docs/superpowers/` と `.superpowers/` は同梱されません。
+この差分では package archive の内容とサイズを再確認していません。
 
 ## 3. 静的 read-only allowlist 検査
 
@@ -44,7 +40,7 @@ grep -nE "context\.(client|data|ui|keymap|app)[.a-zA-Z]*" src/*.ts src/*.tsx
 | 区分 | 検出箇所 |
 |---|---|
 | SDK 読み取り | `client.session.get` / `client.session.list` / `client.session.active`（`src/native-read.ts`） |
-| Data 同期・読み取り | `data.session.message.list` / `data.session.message.sync`、`data.job.list`（experimental）、`data.listen`（イベント購読） |
+| Data 同期・読み取り | `data.session.message.list` / `data.session.message.sync`、`data.listen`（イベント購読）。Job cache は取得しません |
 | UI 登録 | `ui.router.navigate`、`ui.slot`（Sidebar / Panel）、`ui.toast.show`、`keymap.layer`、`app.version` 参照 |
 | UI 読み取り・Panel 制御 | `ui.panel.open` / `ui.panel.close` / `ui.panel.current`（`src/registration.ts`、自 Panel のみ）、`ui.router.current`（`src/registration.ts`、`src/panel.tsx` の遷移前再確認） |
 | Host 提供の入力・テーマ | `PanelInput.toggleFullscreen`（`src/panel.tsx`、`f` キー）、`context.theme`（`src/panel.tsx`、`src/sidebar.tsx`、読み取りのみ） |
@@ -81,10 +77,10 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 | AC-01 | 2.5.1 で load、非対応版は no-op | PASS | `test/types.test.ts`（`supportsHost` は厳密に 2.5.1 のみ）、`test/plugin-contract.test.ts`、`npm run typecheck` | NOT_RUN |
 | AC-02 | Herdr 無しで `/agent-graph` が Panel を開く、Sidebar 追加 | PASS（契約のみ） | `test/plugin-contract.test.ts`（登録記述子・command・slot 追加） | NOT_RUN |
 | AC-03 | Root/Child/Grandchild、空、複数ページ、循環/欠損、上限 Partial | PASS | `test/tree.test.ts`、`test/native-read.test.ts`、`test/scope.test.ts` | NOT_RUN |
-| AC-04 | Running/Idle/Unknown、Last outcome、モデル、経過時間、Tool/Job | PASS | `test/activity.test.ts`、`test/presentation.test.ts`、`test/controller.test.ts` | NOT_RUN |
-| AC-05 | 未取得・切断・失敗・TTL・race・shutdown で誤 Idle/Completed を出さない | PASS | `test/controller.test.ts`（fake clock、snapshot/event 競合）、`test/activity.test.ts` | NOT_RUN |
-| AC-06 | 選択ノードへの遷移、削除・切替・旧選択時の拒否 | PASS | `test/plugin-contract.test.ts`（遷移前の所属再確認）、`test/tree.test.ts`（選択保持）、`test/scope.test.ts` | NOT_RUN |
-| AC-07 | 別 Root/Project/Worktree の混入なし、正当な cross-location の識別 | PASS | `test/scope.test.ts`、`test/native-read.test.ts` | NOT_RUN |
+| AC-04 | Running/Idle/Unknown、Last outcome、証拠に帰属する current model/Tool/elapsed | PASS | `test/activity.test.ts`、`test/presentation.test.ts`、`test/controller.test.ts`。Tool/Job 根拠が不十分な表示は unknown/非表示 | NOT_RUN |
+| AC-05 | 未取得・切断・失敗・TTL・race・shutdown、A→B、revert staged/cleared/committed で旧 current を戻さない | PASS | `test/controller.test.ts`、`test/native-read.test.ts`、`test/activity.test.ts` | NOT_RUN |
+| AC-06 | 選択ノードへの遷移、構造変更・競合更新・focus/route/selection 変更時に遷移しない | PASS | `test/controller.test.ts`、`test/plugin-contract.test.ts`（proof revision と最終同期確認） | NOT_RUN |
+| AC-07 | 別 Root/Project の混入なし、cross-location と location unknown を区別しパス非開示 | PASS | `test/scope.test.ts`、`test/native-read.test.ts`、`test/activity.test.ts`、`test/presentation.test.ts` | NOT_RUN |
 | AC-08 | 24/40 columns、resize、fullscreen、フォーカス、閉じる、unload cleanup | PASS（幅計算・cleanup の契約のみ） | `test/presentation.test.ts`、`test/plugin-contract.test.ts` | NOT_RUN |
 | AC-09 | Vanilla / Justice / Freedom / compact / 外部 Plugin との共存 | PASS（additive な slot 契約のみ） | `test/plugin-contract.test.ts`。既存 Sidebar を置き換えない設計 | NOT_RUN |
 | AC-10 | LLM・実行系 API・外部通信・機密保存なし | PASS | section 3 の静的検査、`test/native-read.test.ts` の read port spy | NOT_RUN |
@@ -95,10 +91,10 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 - AC-09 の共存は未確認の組合せを無条件に保証しません。Herdr は必須ではありません。
 - FAIL / BLOCKED は現時点で 0 件です。
 
-## 5. 同梱確認（本書追加後）
+## 5. 同梱確認（過去の検証記録）
 
-追加後に `npm pack --dry-run --ignore-scripts` を再実行し、`docs/compatibility.md` が
-同梱されることを確認しました（結果は下記）。
+以前の検証では `npm pack --dry-run --ignore-scripts` を実行し、`docs/compatibility.md` の
+同梱を確認しています。今回の差分に対する再実行は NOT_RUN です。
 
 `npm pack --dry-run --ignore-scripts`: total files 15（`docs/compatibility.md` 約 10.8 kB を含む。本書の更新により値は僅かに変わり得る）。
 
@@ -111,7 +107,7 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 | scrollbox のフォーカス | Panel の scrollbox フォーカスと Host 組み込みの矢印キー処理の競合 |
 | Sidebar の unmount | Sidebar が非表示のとき slot が unmount され、購読が解放されるか（README の「非表示の間は取得を停止」はこの前提に依存。実機未確認） |
 | `model.selected` / `agent.selected` の頻度 | イベント頻度。これらと `revert.*` は `attributes` に写像され、debounce 再取得のみで unknown / partial にはしない |
-| Host の message cache と listener の順序 | listener 実行時点で cache が更新済みか |
+| Host の message cache と listener の順序 | revert 後は境界読み取りと後続 sync の同一 revision が揃うまで派生表示を隠す。実機上の cache 順序と鮮度は未確認 |
 | `session.list` の挙動 | archived / default の扱いがサーバ側でどうなるか |
 | 選択の表示 | 選択行が色のみで示されるため、色覚・低コントラスト端末での判別性 |
 | CJK ambiguous width | 曖昧幅文字の端末依存の幅ずれと、24/40 columns での崩れ |

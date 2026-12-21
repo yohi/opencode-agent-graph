@@ -26,7 +26,7 @@ import type { GraphNode, GraphSnapshot, TreeRow } from "../src/types.ts"
 type AnyObj = Record<string, any>
 
 function node(id: string, parentID?: string): GraphNode {
-  return { id, parentID, modelProvenance: "unknown", currentStatus: "unknown", tools: [], crossLocation: false }
+  return { id, parentID, modelProvenance: "unknown", currentStatus: "unknown", tools: [], locationRelation: "unknown" }
 }
 
 function row(id: string): TreeRow {
@@ -99,6 +99,13 @@ function fakeHost(version: string, route: AnyObj = { type: "session", sessionID:
     app: { version, channel: "latest" },
     ui,
     keymap,
+    client: { session: { get() {}, list() {}, active() {} } },
+    data: {
+      listen() {
+        return () => {}
+      },
+      session: { message: { list() {}, sync() {} } },
+    },
     options: {},
   }
   const context = new Proxy(raw, {
@@ -110,6 +117,7 @@ function fakeHost(version: string, route: AnyObj = { type: "session", sessionID:
   })
   return {
     context,
+    raw,
     log,
     slots,
     layers,
@@ -134,7 +142,8 @@ function fakeController() {
       snapshot: () => snapshot(1),
       subscribe: () => () => {},
       observe() {},
-      canNavigate: async () => true,
+      canNavigate: async () => ({ id: "child", generation: 3, revision: 0 }),
+      navigationValid: () => true,
       refresh() {},
       dispose() {
         calls.push("dispose")
@@ -209,6 +218,49 @@ test("target host: one controller, additive slots only, one command layer", () =
   assert.equal(host.layers.length, 1)
   assert.equal(host.opened.length, 0, "no automatic open")
   assert.equal(host.log.includes("navigate"), false)
+})
+
+test("missing mandatory read or UI capability is a zero-registration no-op", () => {
+  const remove: Array<(raw: AnyObj) => void> = [
+    (raw) => delete raw.client.session.get,
+    (raw) => delete raw.client.session.list,
+    (raw) => delete raw.client.session.active,
+    (raw) => delete raw.data.listen,
+    (raw) => delete raw.data.session.message.list,
+    (raw) => delete raw.data.session.message.sync,
+    (raw) => delete raw.ui.slot,
+    (raw) => delete raw.ui.panel.open,
+    (raw) => delete raw.ui.panel.close,
+    (raw) => delete raw.ui.panel.current,
+    (raw) => delete raw.ui.router.current,
+    (raw) => delete raw.ui.router.navigate,
+    (raw) => delete raw.keymap.layer,
+  ]
+  for (const omit of remove) {
+    const host = fakeHost("2.5.1")
+    omit(host.raw)
+    let created = 0
+    assert.equal(
+      registerPlugin(host.context as never, {
+        createController: () => {
+          created++
+          return fakeController().controller
+        },
+        ...views,
+      }),
+      undefined,
+    )
+    assert.equal(created, 0)
+    assert.equal(host.slots.length, 0)
+    assert.equal(host.layers.length, 0)
+  }
+})
+
+test("optional job API absence does not prevent normal registration", () => {
+  const host = fakeHost("2.5.1")
+  assert.equal(typeof registerPlugin(host.context as never, { createController: () => fakeController().controller, ...views }), "function")
+  assert.equal(host.slots.length, 2)
+  assert.equal(host.layers.length, 1)
 })
 
 test("registration failure mid-setup rolls back and leaves nothing registered", () => {
@@ -450,10 +502,7 @@ test("summaryLines: loading / unavailable / counts / degraded state, no labels l
     summaryLines({ ...base, nodes, completeness: "partial", activityFreshness: "stale", reason: "LIMIT" }, true),
     ["1 running | 1 idle | 1 unknown", "Snapshot: partial | Activity: stale | LIMIT"],
   )
-  assert.deepEqual(
-    summaryLines({ ...base, nodes, backgroundRunningOwners: ["a", "b"] }, false),
-    ["1 running \u00b7 1 idle \u00b7 1 unknown", "Background jobs: 2 sessions"],
-  )
+  assert.deepEqual(summaryLines({ ...base, nodes }, false), ["1 running \u00b7 1 idle \u00b7 1 unknown"])
   for (const line of summaryLines({ ...base, nodes }, false)) assert.ok(!line.includes("secret"))
 })
 
@@ -476,8 +525,9 @@ test("navigateSelected: awaits canNavigate, re-checks, then navigates to session
   const result = await navigateSelected(capture, {
     canNavigate: async (id) => {
       order.push(`can:${id}`)
-      return true
+      return { id, generation: capture.generation, revision: 0 }
     },
+    proofValid: () => true,
     stillCurrent: (c) => {
       order.push(`check:${c.id}`)
       return true
@@ -494,11 +544,16 @@ test("navigateSelected: rejected / stale / failed never navigate and map to fixe
   let navigated = 0
   const navigate = () => void navigated++
   assert.equal(
-    await navigateSelected(capture, { canNavigate: async () => false, stillCurrent: () => true, navigate }),
+    await navigateSelected(capture, { canNavigate: async () => undefined, proofValid: () => true, stillCurrent: () => true, navigate }),
     "rejected",
   )
   assert.equal(
-    await navigateSelected(capture, { canNavigate: async () => true, stillCurrent: () => false, navigate }),
+    await navigateSelected(capture, {
+      canNavigate: async () => ({ id: "child", generation: capture.generation, revision: 0 }),
+      proofValid: () => true,
+      stillCurrent: () => false,
+      navigate,
+    }),
     "stale",
   )
   assert.equal(
@@ -506,6 +561,7 @@ test("navigateSelected: rejected / stale / failed never navigate and map to fixe
       canNavigate: async () => {
         throw new Error("raw secret")
       },
+      proofValid: () => true,
       stillCurrent: () => true,
       navigate,
     }),
@@ -513,7 +569,8 @@ test("navigateSelected: rejected / stale / failed never navigate and map to fixe
   )
   assert.equal(navigated, 0)
   const thrown = await navigateSelected(capture, {
-    canNavigate: async () => true,
+    canNavigate: async () => ({ id: "child", generation: capture.generation, revision: 0 }),
+    proofValid: () => true,
     stillCurrent: () => true,
     navigate: () => {
       throw new Error("raw secret")
@@ -528,6 +585,36 @@ test("navigateSelected: rejected / stale / failed never navigate and map to fixe
   assert.equal(navigationMessage("rejected"), MESSAGES.navigateRejected)
   assert.equal(navigationMessage("stale"), MESSAGES.navigateStale)
   assert.equal(navigationMessage("failed"), MESSAGES.navigateFailed)
+})
+
+test("navigateSelected: invalidated proof after await never navigates", async () => {
+  const capture = { id: "child", generation: 3, routeSessionID: "root" }
+  let navigated = 0
+  const result = await navigateSelected(capture, {
+    canNavigate: async () => ({ id: "child", generation: capture.generation, revision: 1 }),
+    proofValid: () => false,
+    stillCurrent: () => true,
+    navigate: () => navigated++,
+  })
+  assert.equal(result, "rejected")
+  assert.equal(navigated, 0)
+})
+
+test("navigateSelected: focus loss after verification never navigates", async () => {
+  const capture = { id: "child", generation: 3, routeSessionID: "root" }
+  let focused = true
+  let navigated = 0
+  const result = await navigateSelected(capture, {
+    canNavigate: async () => {
+      focused = false
+      return { id: "child", generation: capture.generation, revision: 0 }
+    },
+    proofValid: () => true,
+    stillCurrent: () => focused,
+    navigate: () => navigated++,
+  })
+  assert.equal(result, "stale")
+  assert.equal(navigated, 0)
 })
 
 test("panelKeyRun: non-interactive (summary width / unfocused) returns false so the Host keeps the key", () => {
