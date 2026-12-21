@@ -125,11 +125,19 @@ export function formatRow(row: TreeRow, width: number, ascii: boolean): { primar
     ascii,
   )
   if (width < 40) return { primary }
-  const parts: string[] = []
-  parts.push(modelText(node, ascii))
-  if (node.elapsedMs !== undefined) parts.push(elapsed(node.elapsedMs))
+  const toolStatus = node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount} running`
   const tools = node.tools.slice(0, 3).map((t) => label(t.name, ascii))
-  if (node.runningToolCount === undefined) parts.push("tools: ?")
-  else parts.push(`tools:${node.runningToolCount} running${tools.length > 0 ? ` ${tools.join(",")}` : ""}`)
-  return { primary, detail: truncate(parts.join(ascii ? " | " : " \u00b7 "), width, ascii) }
+  const toolNames = tools.join(",")
+  const context = [modelText(node, ascii)]
+  if (node.elapsedMs !== undefined) context.push(elapsed(node.elapsedMs))
+
+  const availableAfterStatus = Math.max(0, width - cellWidth(toolStatus) - 1)
+  const nameBudget = toolNames ? Math.floor(availableAfterStatus / 3) : 0
+  const shownNames = nameBudget > 0 ? truncate(toolNames, nameBudget, ascii) : ""
+  const toolSection = `${toolStatus}${shownNames ? ` ${shownNames}` : ""}`
+  const separator = ascii ? " | " : " \u00b7 "
+  const contextBudget = Math.max(0, width - cellWidth(toolSection) - cellWidth(separator))
+  const shownContext = truncate(context.join(separator), contextBudget, ascii)
+  const detail = shownContext ? `${toolSection}${separator}${shownContext}` : toolSection
+  return { primary, detail: truncate(detail, width, ascii) }
 }

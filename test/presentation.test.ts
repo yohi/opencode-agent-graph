@@ -60,15 +60,18 @@ test("formatRow never overflows for CJK/emoji/combining/long model ids", () => {
 
 test("formatRow width tiers", () => {
   const row = mk({ agent: "build", currentStatus: "running" })
-  const narrow = formatRow(row, 20, false)
+  const narrow = formatRow(row, 23, false)
   assert.equal(narrow.detail, undefined)
   assert.ok(!narrow.primary.includes("running"))
-  const mid = formatRow(row, 30, false)
+  const compact = formatRow(row, 24, false)
+  assert.equal(compact.detail, undefined)
+  assert.ok(compact.primary.includes("build") && compact.primary.includes("running"))
+  const mid = formatRow(row, 39, false)
   assert.equal(mid.detail, undefined)
   assert.ok(mid.primary.includes("build") && mid.primary.includes("running"))
   const wide = formatRow(
     mk({ observedModel: { providerID: "anthropic", modelID: "m1" }, modelProvenance: "current-observed", elapsedMs: 5000 }),
-    80,
+    40,
     false,
   )
   assert.ok(wide.detail?.includes("anthropic/m1"))
@@ -154,6 +157,33 @@ test("provenance tag survives long model IDs at every detail width", () => {
       }
     }
   }
+})
+
+test("40-column detail keeps Tool state visible ahead of long model names", () => {
+  const longModel = {
+    providerID: "provider-name-that-is-deliberately-long",
+    modelID: "model-name-that-is-deliberately-long",
+  }
+  const running = formatRow(
+    mk({
+      observedModel: longModel,
+      modelProvenance: "current-observed",
+      runningToolCount: 12,
+      tools: [{ id: "t1", name: "representative-tool-name", state: "running" }],
+    }),
+    40,
+    false,
+  )
+  const unknown = formatRow(
+    mk({ observedModel: longModel, modelProvenance: "current-observed" }),
+    40,
+    false,
+  )
+  assert.match(running.detail ?? "", /tools:\s*12 running/)
+  assert.match(unknown.detail ?? "", /tools:\s*\?/)
+  assert.ok(running.detail?.includes("repres…"))
+  assert.ok(cellWidth(running.detail ?? "") <= 40)
+  assert.ok(cellWidth(unknown.detail ?? "") <= 40)
 })
 
 test("ascii connectors have equal width per level", () => {

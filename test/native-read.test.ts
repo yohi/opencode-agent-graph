@@ -567,8 +567,9 @@ test("revert stages invalidate late reads and require a post-boundary sync befor
   const syncedPort = createReadPort(syncContext.context)
   syncedPort.subscribe(() => {})
   await syncedPort.get("R", new AbortController().signal)
+  syncedPort.messages("R")
   const sync = syncedPort.syncMessages("R")
-  syncContext.emit({ id: "e2", type: "session.revert.committed", data: { sessionID: "R" } })
+  syncContext.emit({ id: "e2", type: "session.revert.committed", data: { sessionID: "R", to: "a2" } })
   postCommit = rawSession({ id: "R" })
   delete (postCommit as Record<string, unknown>).revert
   syncGate.resolve()
@@ -577,9 +578,59 @@ test("revert stages invalidate late reads and require a post-boundary sync befor
 
   await syncedPort.get("R", new AbortController().signal)
   await syncedPort.syncMessages("R")
-  const afterCommit = syncedPort.messages("R")
-  assert.equal(afterCommit.boundaryKnown, true)
-  assert.deepEqual(afterCommit.assistants.map((assistant) => assistant.messageID), ["a1", "a2", "a3"])
+  assert.deepEqual(syncedPort.messages("R"), { assistants: [], boundaryKnown: false })
+})
+
+test("committed revert requires transcript truncation evidence, not a resolved cache sync", async () => {
+  const staleTranscript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => staleTranscript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+
+  // The public session read is an already-resolved Host fixture, not proof that
+  // the message cache has advanced past the committed boundary.
+  await port.get("R", new AbortController().signal)
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a2", "a3"])
+  spy.emit({
+    id: "commit",
+    type: "session.revert.committed",
+    data: { sessionID: "R", to: "a2" },
+  })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+
+  assert.deepEqual(port.messages("R"), { assistants: [], boundaryKnown: false })
+  assert.deepEqual(
+    spy.calls.map((call) => call.path).filter((path) => path !== "data.listen" && path !== "data.session.message.list"),
+    ["client.session.get", "client.session.get", "data.session.message.sync"],
+  )
+
+  // Once the public cache shows the transcript ending immediately before the
+  // committed target, the same existing sync path can safely expose it.
+  let committedTranscript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  const coherent = readContext({
+    get: async () => rawRoot(),
+    messages: () => committedTranscript,
+    sync: async () => {},
+  })
+  const coherentPort = createReadPort(coherent.context)
+  coherentPort.subscribe(() => {})
+  await coherentPort.get("R", new AbortController().signal)
+  assert.deepEqual(coherentPort.messages("R").assistants.map((item) => item.messageID), ["a1", "a2", "a3"])
+  // The public Host cache applies the committed truncation before notifying listeners.
+  committedTranscript = [rawAssistant("a1", 100)]
+  coherent.emit({
+    id: "commit",
+    type: "session.revert.committed",
+    data: { sessionID: "R", to: "a2" },
+  })
+  await coherentPort.get("R", new AbortController().signal)
+  await coherentPort.syncMessages("R")
+  assert.deepEqual(coherentPort.messages("R").assistants.map((item) => item.messageID), ["a1"])
 })
 
 test("read port messages: children pages also record revert boundaries", async () => {
@@ -651,6 +702,7 @@ test("read port subscribe: strict mapping of public events to ReadEvents", () =>
   emit("session.agent.selected", { sessionID: "C", agent: "plan" })
   emit("session.model.selected", { sessionID: "C", model: { id: "m", providerID: "p" } })
   emit("session.revert.cleared", { sessionID: "C" })
+  emit("session.revert.committed", { sessionID: "C", to: "a1" })
   emit("session.execution.started", { sessionID: "C" })
   emit("session.execution.succeeded", { sessionID: "C" })
   emit("session.execution.failed", { sessionID: "C", error: { message: SECRET } })
@@ -668,6 +720,7 @@ test("read port subscribe: strict mapping of public events to ReadEvents", () =>
     { kind: "structure", sessionID: "C", action: "attributes" },
     { kind: "structure", sessionID: "C", action: "attributes" },
     { kind: "revert", sessionID: "C", state: "cleared" },
+    { kind: "revert", sessionID: "C", state: "committed", boundaryID: "a1" },
     { kind: "execution", sessionID: "C", state: "started", at: 700 },
     { kind: "execution", sessionID: "C", state: "succeeded", at: 700 },
     { kind: "execution", sessionID: "C", state: "failed", at: 700 },
@@ -681,7 +734,7 @@ test("read port subscribe: strict mapping of public events to ReadEvents", () =>
   unsubscribe()
   assert.equal(spy.unsubscribed, 1)
   emit("session.deleted", { sessionID: "C" })
-  assert.equal(events.length, 16)
+  assert.equal(events.length, 17)
   assertOnlyAllowed(spy)
 })
 

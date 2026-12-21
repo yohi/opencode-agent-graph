@@ -173,6 +173,49 @@ function projectAssistant(item: Obj): AssistantObservation | typeof BAD {
 
 const UNKNOWN_MESSAGES: SessionMessages = { assistants: [], boundaryKnown: false }
 
+type CommittedBoundary = {
+  messageID: string
+  first: boolean
+  previousID?: string
+}
+
+type OrderedTranscript = {
+  ids: readonly string[]
+  beginningKnown: boolean
+}
+
+const TRANSCRIPT_BOUNDARY_WINDOW = LIMITS.nodes
+
+function transcriptIDs(items: unknown): OrderedTranscript | undefined {
+  if (!Array.isArray(items)) return undefined
+  const ids: string[] = []
+  for (const item of items) {
+    if (!isObj(item) || !isId(item.id)) return undefined
+    ids.push(item.id)
+  }
+  return {
+    ids: ids.slice(-TRANSCRIPT_BOUNDARY_WINDOW),
+    beginningKnown: ids.length <= TRANSCRIPT_BOUNDARY_WINDOW,
+  }
+}
+
+function committedBoundary(transcript: OrderedTranscript | undefined, messageID: string): CommittedBoundary | undefined {
+  if (!transcript) return undefined
+  const index = transcript.ids.indexOf(messageID)
+  if (index < 0) return undefined
+  if (index === 0 && !transcript.beginningKnown) return undefined
+  return index === 0
+    ? { messageID, first: true }
+    : { messageID, first: false, previousID: transcript.ids[index - 1] }
+}
+
+function matchesCommittedBoundary(items: unknown, boundary: CommittedBoundary): boolean {
+  const transcript = transcriptIDs(items)
+  if (!transcript) return false
+  if (transcript.ids.includes(boundary.messageID)) return false
+  return boundary.first ? transcript.ids.length === 0 : transcript.ids.at(-1) === boundary.previousID
+}
+
 /**
  * Projects the message cache before the revert boundary. `revert` is null when the
  * session is known to have no revert, a message ID when it has one.
@@ -238,7 +281,14 @@ function projectEvent(details: unknown): ReadEvent | undefined {
   if (STRUCTURE_CHANGED.has(type)) return { kind: "structure", sessionID, action: "changed" }
   if (REVERT_EVENTS.has(type)) {
     const state = type.slice("session.revert.".length) as "staged" | "cleared" | "committed"
-    const boundary = isObj(data.revert) && isId(data.revert.messageID) ? data.revert.messageID : undefined
+    const boundary =
+      state === "committed"
+        ? isId(data.to)
+          ? data.to
+          : undefined
+        : isObj(data.revert) && isId(data.revert.messageID)
+          ? data.revert.messageID
+          : undefined
     return boundary === undefined ? { kind: "revert", sessionID, state } : { kind: "revert", sessionID, state, boundaryID: boundary }
   }
   if (ATTRIBUTES_CHANGED.has(type)) return { kind: "structure", sessionID, action: "attributes" }
@@ -266,6 +316,9 @@ export function createReadPort(context: Context): ReadPort {
   const boundaries = new Map<SessionId, string | null>()
   const boundaryRevision = new Map<SessionId, number>()
   const syncRevision = new Map<SessionId, number>()
+  /** Last ordered public transcript observed before a commit invalidates the cache. */
+  const observedTranscripts = new Map<SessionId, OrderedTranscript>()
+  const committedBoundaries = new Map<SessionId, CommittedBoundary | undefined>()
   let eventRevision = 0
   const revision = (id: SessionId) => boundaryRevision.get(id) ?? 0
   const remember = (record: SessionRecord, expectedRevision: number) => {
@@ -305,7 +358,25 @@ export function createReadPort(context: Context): ReadPort {
       if (revert === undefined) return UNKNOWN_MESSAGES
       if (revision(id) > 0 && syncRevision.get(id) !== revision(id)) return UNKNOWN_MESSAGES
       try {
-        return projectMessages(context.data.session.message.list(id), revert)
+        const items: unknown = context.data.session.message.list(id)
+        if (!committedBoundaries.has(id)) {
+          const ids = transcriptIDs(items)
+          if (ids) {
+            observedTranscripts.delete(id)
+            observedTranscripts.set(id, ids)
+            if (observedTranscripts.size > BOUNDARY_MEMO_LIMIT) {
+              const oldest = observedTranscripts.keys().next().value
+              if (oldest !== undefined) observedTranscripts.delete(oldest)
+            }
+          }
+        }
+        if (committedBoundaries.has(id)) {
+          const committed = committedBoundaries.get(id)
+          if (revert !== null || committed === undefined || !matchesCommittedBoundary(items, committed)) {
+            return UNKNOWN_MESSAGES
+          }
+        }
+        return projectMessages(items, revert)
       } catch {
         return UNKNOWN_MESSAGES
       }
@@ -323,8 +394,23 @@ export function createReadPort(context: Context): ReadPort {
         if (event.kind === "structure" && event.action === "deleted") {
           boundaries.delete(event.sessionID)
           syncRevision.delete(event.sessionID)
+          committedBoundaries.delete(event.sessionID)
+          observedTranscripts.delete(event.sessionID)
         }
         if (event.kind === "revert") {
+          const committed =
+            event.state === "committed" && event.boundaryID !== undefined
+              ? committedBoundary(observedTranscripts.get(event.sessionID), event.boundaryID)
+              : undefined
+          committedBoundaries.delete(event.sessionID)
+          if (event.state === "committed") {
+            committedBoundaries.set(event.sessionID, committed)
+            observedTranscripts.delete(event.sessionID)
+            if (committedBoundaries.size > BOUNDARY_MEMO_LIMIT) {
+              const oldest = committedBoundaries.keys().next().value
+              if (oldest !== undefined) committedBoundaries.delete(oldest)
+            }
+          }
           eventRevision++
           boundaryRevision.set(event.sessionID, revision(event.sessionID) + 1)
           boundaries.delete(event.sessionID)
