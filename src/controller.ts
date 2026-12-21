@@ -1,0 +1,515 @@
+import { projectGraph } from "./activity.ts"
+import { ReadError, resolveMembership } from "./scope.ts"
+import { LIMITS } from "./types.ts"
+import type {
+  Clock,
+  GraphSnapshot,
+  Membership,
+  ReadEvent,
+  ReadPort,
+  SessionId,
+  SessionMessages,
+  SessionRecord,
+  Status,
+} from "./types.ts"
+
+export type Controller = {
+  acquire(sessionID: SessionId): () => void
+  snapshot(): GraphSnapshot
+  subscribe(listener: (snapshot: GraphSnapshot) => void): () => void
+  observe(sessionID: SessionId): void
+  canNavigate(id: SessionId): Promise<boolean>
+  refresh(): void
+  dispose(): void
+}
+
+type ExecutionState = Extract<ReadEvent, { kind: "execution" }>["state"]
+type Lifecycle = { state: ExecutionState; at?: number; seq: number }
+
+const EMPTY: GraphSnapshot = { nodes: [], edges: [], completeness: "loading", activityFreshness: "unknown" }
+const UNKNOWN_MESSAGES: SessionMessages = { assistants: [], boundaryKnown: false }
+
+/**
+ * Runs `fn` with a per-call deadline, linked to the caller's abort signal.
+ * Rejects with a classified ReadError on timeout/abort; clears its timer.
+ */
+async function bounded<T>(
+  clock: Clock,
+  ms: number,
+  parent: AbortSignal,
+  fn: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController()
+  let handle: unknown
+  let onAbort: (() => void) | undefined
+  try {
+    const guard = new Promise<never>((_, reject) => {
+      handle = clock.setTimeout(() => {
+        controller.abort()
+        reject(new ReadError("TIMEOUT"))
+      }, Math.max(0, ms))
+      onAbort = () => {
+        controller.abort()
+        reject(new ReadError("READ_FAILED"))
+      }
+      if (parent.aborted) onAbort()
+      else parent.addEventListener("abort", onAbort, { once: true })
+    })
+    return await Promise.race([(async () => fn(controller.signal))(), guard])
+  } finally {
+    clock.clearTimeout(handle)
+    if (onAbort) parent.removeEventListener("abort", onAbort)
+  }
+}
+
+/**
+ * Shared, lease-counted controller for one TUI host. All views (Sidebar, Panel) share a
+ * single generation per target route: one event subscription, one membership read, one
+ * active poll and at most one message cache sync at a time. Every async result is checked
+ * against the generation (which encodes route, lease and connection changes) before use.
+ */
+export function createController(port: ReadPort, clock: Clock): Controller {
+  let disposed = false
+  const leases = new Map<number, SessionId>()
+  let nextLease = 0
+  const listeners = new Set<(snapshot: GraphSnapshot) => void>()
+  let current: GraphSnapshot = EMPTY
+
+  // Generation state. `generation` changes on route change, reconnect, and stop.
+  let target: SessionId | undefined
+  let generation = 0
+  let abort = new AbortController()
+  let unsubscribe: (() => void) | undefined
+  let seq = 0
+
+  let membership: Membership | undefined
+  let memberIds = new Set<SessionId>()
+  let records = new Map<SessionId, SessionRecord>()
+  let membershipBusy = false
+  let membershipAgain = false
+  /** Structure events seen while a membership read is in flight. */
+  let membershipEvents: Array<{ sessionID: SessionId; parentID?: SessionId }> = []
+  /** Known nodes whose structure changed since the last clean read. */
+  const structureUncertain = new Set<SessionId>()
+
+  let activeIds: Set<SessionId> | undefined
+  let activeOk = false
+  let lastSuccess: number | undefined
+  let activeBusy = false
+  let activeAgain = false
+  let activeStartSeq = 0
+  /** Lifecycle-derived status per session, kept only while newer than the active snapshot. */
+  const statusEvents = new Map<SessionId, { status: Status; seq: number }>()
+  /** Latest lifecycle event per session, overlaid on records until a newer membership read. */
+  const lifecycle = new Map<SessionId, Lifecycle>()
+
+  // Message cache sync is not abortable, so its slot is shared across generations.
+  let syncBusy = false
+  let syncQueued: SessionId | undefined
+  const degraded = new Set<SessionId>()
+
+  const timers = { membership: undefined as unknown, active: undefined as unknown, ttl: undefined as unknown, debounce: undefined as unknown, publish: undefined as unknown }
+  function clearTimer(name: keyof typeof timers) {
+    if (timers[name] !== undefined) clock.clearTimeout(timers[name])
+    timers[name] = undefined
+  }
+  function setTimer(name: keyof typeof timers, ms: number, fn: () => void) {
+    clearTimer(name)
+    timers[name] = clock.setTimeout(() => {
+      timers[name] = undefined
+      fn()
+    }, ms)
+  }
+  function clearAllTimers() {
+    for (const name of Object.keys(timers) as Array<keyof typeof timers>) clearTimer(name)
+  }
+
+  function freshness() {
+    if (lastSuccess === undefined) return "unknown" as const
+    if (!activeOk || clock.now() - lastSuccess >= LIMITS.activeTtlMs) return "stale" as const
+    return "fresh" as const
+  }
+
+  function overlay(record: SessionRecord): SessionRecord {
+    const event = lifecycle.get(record.id)
+    if (!event) return record
+    const next = { ...record }
+    if (event.state === "started") {
+      if (event.at === undefined) delete next.busyAt
+      else if (next.busyAt === undefined || event.at >= next.busyAt) next.busyAt = event.at
+    } else if (event.state !== "shutdown") {
+      next.lastOutcome = event.state
+      if (event.at !== undefined && (next.idleAt === undefined || event.at >= next.idleAt)) next.idleAt = event.at
+    }
+    return next
+  }
+
+  function publish() {
+    if (disposed || target === undefined) return
+    const base: Membership = membership ?? { records: [], completeness: "loading" }
+    const scoped: Membership = { ...base, records: base.records.map(overlay) }
+    const activity = new Map<SessionId, Status>()
+    const observations = new Map<SessionId, SessionMessages>()
+    for (const id of memberIds) {
+      const event = statusEvents.get(id)
+      let status: Status = "unknown"
+      if (structureUncertain.has(id)) status = "unknown"
+      else if (event) status = event.status
+      else if (activeIds) status = activeIds.has(id) ? "running" : "idle"
+      activity.set(id, status)
+      let messages = UNKNOWN_MESSAGES
+      if (!degraded.has(id)) {
+        try {
+          messages = port.messages(id)
+        } catch {
+          messages = UNKNOWN_MESSAGES
+        }
+      }
+      observations.set(id, messages)
+    }
+    const snapshot = projectGraph(scoped, activity, freshness(), observations, clock.now(), lastSuccess)
+    if (membership?.scope) {
+      let owners: readonly SessionId[] | undefined
+      try {
+        owners = port.runningJobOwners(membership.scope.rootID)
+      } catch {
+        owners = undefined
+      }
+      if (owners) snapshot.backgroundRunningOwners = owners.filter((id) => memberIds.has(id))
+    }
+    emit(snapshot)
+  }
+
+  function emit(snapshot: GraphSnapshot) {
+    current = snapshot
+    for (const listener of [...listeners]) {
+      try {
+        listener(snapshot)
+      } catch {
+        // A view failure must not stop other views or the controller.
+      }
+    }
+  }
+
+  function schedulePublish() {
+    if (timers.publish === undefined) setTimer("publish", 0, publish)
+  }
+
+  function markUncertain() {
+    if (membership && membership.completeness === "complete") {
+      membership = { ...membership, completeness: "partial", reason: "INCONSISTENT" }
+    }
+  }
+
+  function fetchMembership() {
+    if (disposed || target === undefined) return
+    if (membershipBusy) {
+      membershipAgain = true
+      return
+    }
+    clearTimer("membership")
+    membershipBusy = true
+    membershipEvents = []
+    const gen = generation
+    const startSeq = seq
+    const previous = new Set(memberIds)
+    resolveMembership(port, target, gen, abort.signal, clock)
+      .catch((): Membership => ({ records: [], completeness: "unavailable", reason: "READ_FAILED" }))
+      .then((result) => {
+        if (gen !== generation) return
+        membershipBusy = false
+        const ids = new Set(result.records.map((r) => r.id))
+        const touched = (id: SessionId | undefined) => id !== undefined && (ids.has(id) || previous.has(id))
+        const dirty = membershipEvents.some((e) => touched(e.sessionID) || touched(e.parentID))
+        membershipEvents = []
+        membership = result
+        memberIds = ids
+        records = new Map(result.records.map((r) => [r.id, r]))
+        if (dirty) markUncertain()
+        else structureUncertain.clear()
+        for (const id of [...structureUncertain]) if (!ids.has(id)) structureUncertain.delete(id)
+        for (const [id, event] of lifecycle) if (!ids.has(id) || event.seq < startSeq) lifecycle.delete(id)
+        for (const id of statusEvents.keys()) if (!ids.has(id)) statusEvents.delete(id)
+        for (const id of degraded) if (!ids.has(id)) degraded.delete(id)
+        if (activeIds) activeIds = new Set([...activeIds].filter((id) => ids.has(id)))
+        if (dirty) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
+        if (membershipAgain) {
+          membershipAgain = false
+          fetchMembership()
+        } else setTimer("membership", LIMITS.membershipIntervalMs, fetchMembership)
+        publish()
+      })
+  }
+
+  function pollActive() {
+    if (disposed || target === undefined) return
+    if (activeBusy) {
+      activeAgain = true
+      return
+    }
+    clearTimer("active")
+    activeBusy = true
+    activeStartSeq = seq
+    const gen = generation
+    const startSeq = activeStartSeq
+    bounded(clock, LIMITS.requestDeadlineMs, abort.signal, (signal) => port.active(signal)).then(
+      (set) => {
+        if (gen !== generation) return
+        // Raw active result is intersected with the verified scope (kept whole only until known).
+        activeIds = new Set(membership ? [...set].filter((id) => memberIds.has(id)) : set)
+        activeOk = true
+        lastSuccess = clock.now()
+        for (const [id, event] of statusEvents) if (event.seq < startSeq) statusEvents.delete(id)
+        setTimer("ttl", LIMITS.activeTtlMs, publish)
+        settleActive()
+      },
+      () => {
+        if (gen !== generation) return
+        activeOk = false
+        activeIds = undefined
+        settleActive()
+      },
+    )
+  }
+
+  function settleActive() {
+    activeBusy = false
+    if (activeAgain) {
+      activeAgain = false
+      pollActive()
+    } else setTimer("active", LIMITS.activeIntervalMs, pollActive)
+    publish()
+  }
+
+  function reload() {
+    fetchMembership()
+    pollActive()
+  }
+
+  function onExecution(event: Extract<ReadEvent, { kind: "execution" }>) {
+    const { sessionID, state, at } = event
+    if (membership && !memberIds.has(sessionID)) return
+    const id = ++seq
+    const previous = lifecycle.get(sessionID)
+    const record = records.get(sessionID)
+    const contradicts =
+      at !== undefined &&
+      ((previous?.at !== undefined && at < previous.at) ||
+        (state === "started" && record?.idleAt !== undefined && at < record.idleAt) ||
+        (state !== "started" && record?.busyAt !== undefined && at < record.busyAt))
+    if (state === "shutdown" || contradicts) {
+      statusEvents.set(sessionID, { status: "unknown", seq: id })
+      if (contradicts) lifecycle.delete(sessionID)
+      // Before the scope is known the event may belong to another root: keep it, no re-read.
+      if (!membership) return
+      publish()
+      reload()
+      return
+    }
+    lifecycle.set(sessionID, at === undefined ? { state, seq: id } : { state, at, seq: id })
+    statusEvents.set(sessionID, { status: state === "started" ? "running" : "idle", seq: id })
+    if (membership) publish()
+  }
+
+  function onStructure(event: Extract<ReadEvent, { kind: "structure" }>) {
+    const { sessionID, parentID, action } = event
+    seq++
+    if (membershipBusy) {
+      membershipEvents.push(parentID === undefined ? { sessionID } : { sessionID, parentID })
+    }
+    if (!membership) return
+    if (action === "created") {
+      if (parentID !== undefined && memberIds.has(parentID)) setTimer("debounce", LIMITS.debounceMs, fetchMembership)
+      return
+    }
+    if (!memberIds.has(sessionID)) return
+    structureUncertain.add(sessionID)
+    markUncertain()
+    publish()
+    setTimer("debounce", LIMITS.debounceMs, fetchMembership)
+  }
+
+  function onEvent(event: ReadEvent) {
+    if (disposed || target === undefined) return
+    switch (event.kind) {
+      case "connected":
+        start(target)
+        return
+      case "structure":
+        onStructure(event)
+        return
+      case "execution":
+        onExecution(event)
+        return
+      case "observation":
+        if (membership && memberIds.has(event.sessionID)) schedulePublish()
+        return
+    }
+  }
+
+  function resetGeneration() {
+    generation++
+    abort.abort()
+    abort = new AbortController()
+    clearAllTimers()
+    membership = undefined
+    memberIds = new Set()
+    records = new Map()
+    membershipBusy = false
+    membershipAgain = false
+    membershipEvents = []
+    structureUncertain.clear()
+    activeIds = undefined
+    activeOk = false
+    lastSuccess = undefined
+    activeBusy = false
+    activeAgain = false
+    statusEvents.clear()
+    lifecycle.clear()
+    syncQueued = undefined
+    degraded.clear()
+  }
+
+  function start(sessionID: SessionId) {
+    resetGeneration()
+    target = sessionID
+    // Subscribe before the first read so lifecycle events during the snapshot are kept.
+    if (!unsubscribe) unsubscribe = port.subscribe(onEvent)
+    emit(EMPTY)
+    fetchMembership()
+    pollActive()
+  }
+
+  function stop() {
+    resetGeneration()
+    target = undefined
+    const off = unsubscribe
+    unsubscribe = undefined
+    off?.()
+    current = EMPTY
+  }
+
+  function runSync(sessionID: SessionId) {
+    syncBusy = true
+    const gen = generation
+    let expired = false
+    const handle = clock.setTimeout(() => {
+      expired = true
+      if (gen !== generation || disposed) return
+      degraded.add(sessionID)
+      publish()
+    }, LIMITS.requestDeadlineMs)
+    let ok = false
+    let pending: Promise<void>
+    try {
+      pending = Promise.resolve(port.syncMessages(sessionID))
+    } catch (error) {
+      pending = Promise.reject(error)
+    }
+    pending
+      .then(
+        () => {
+          ok = true
+        },
+        () => {
+          ok = false
+        },
+      )
+      .then(() => {
+        clock.clearTimeout(handle)
+        syncBusy = false
+        if (!disposed && gen === generation && target !== undefined) {
+          if (!expired && ok) degraded.delete(sessionID)
+          else if (!ok) degraded.add(sessionID)
+          publish()
+        }
+        const next = syncQueued
+        syncQueued = undefined
+        if (next !== undefined && !disposed && target !== undefined && memberIds.has(next)) runSync(next)
+      })
+  }
+
+  return {
+    acquire(sessionID) {
+      if (disposed) return () => {}
+      const lease = ++nextLease
+      leases.set(lease, sessionID)
+      if (sessionID !== target) start(sessionID)
+      let released = false
+      return () => {
+        if (released || disposed) return
+        released = true
+        leases.delete(lease)
+        if (leases.size === 0) {
+          stop()
+          return
+        }
+        const remaining = [...leases.values()]
+        if (target === undefined || !remaining.includes(target)) start(remaining[remaining.length - 1]!)
+      }
+    },
+    snapshot() {
+      return current
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      try {
+        listener(current)
+      } catch {
+        // ignore view failure
+      }
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    observe(sessionID) {
+      if (disposed || target === undefined || !memberIds.has(sessionID)) return
+      if (syncBusy) {
+        syncQueued = sessionID
+        return
+      }
+      runSync(sessionID)
+    },
+    async canNavigate(id) {
+      if (disposed || target === undefined) return false
+      const scope = membership?.scope
+      if (!scope || !memberIds.has(id)) return false
+      const gen = generation
+      const signal = abort.signal
+      const deadline = clock.now() + LIMITS.membershipDeadlineMs
+      const expected = records
+      const visited = new Set<SessionId>()
+      let cursor: SessionId = id
+      try {
+        for (;;) {
+          if (gen !== generation || visited.has(cursor) || visited.size > LIMITS.depth) return false
+          visited.add(cursor)
+          const remaining = Math.min(LIMITS.requestDeadlineMs, deadline - clock.now())
+          if (remaining <= 0) return false
+          const want: SessionId = cursor
+          const record = await bounded(clock, remaining, signal, (s) => port.get(want, s))
+          if (gen !== generation || disposed) return false
+          const known = expected.get(want)
+          if (!known || record.id !== want || record.projectID !== scope.projectID) return false
+          if (record.parentID !== known.parentID) return false
+          if (want === scope.rootID) return record.parentID === undefined
+          if (record.parentID === undefined) return false
+          cursor = record.parentID
+        }
+      } catch {
+        return false
+      }
+    },
+    refresh() {
+      if (disposed || target === undefined) return
+      reload()
+    },
+    dispose() {
+      if (disposed) return
+      leases.clear()
+      stop()
+      disposed = true
+      listeners.clear()
+    },
+  }
+}

@@ -1,0 +1,605 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { createController } from "../src/controller.ts"
+import { LIMITS } from "../src/types.ts"
+import type { Clock, GraphSnapshot, ReadEvent, ReadPort, SessionMessages, SessionRecord } from "../src/types.ts"
+
+class FakeClock implements Clock {
+  t = 0
+  private seq = 0
+  readonly timers = new Map<number, { at: number; fn: () => void }>()
+  now(): number {
+    return this.t
+  }
+  setTimeout(fn: () => void, ms: number): unknown {
+    const id = ++this.seq
+    this.timers.set(id, { at: this.t + ms, fn })
+    return id
+  }
+  clearTimeout(handle: unknown): void {
+    this.timers.delete(handle as number)
+  }
+  /** Advances time, firing due timers in due-time order (ties in creation order). */
+  advance(ms: number): void {
+    const end = this.t + ms
+    for (;;) {
+      let next: [number, { at: number; fn: () => void }] | undefined
+      for (const entry of this.timers) {
+        if (entry[1].at <= end && (!next || entry[1].at < next[1].at)) next = entry
+      }
+      if (!next) break
+      this.timers.delete(next[0])
+      this.t = Math.max(this.t, next[1].at)
+      next[1].fn()
+    }
+    this.t = end
+  }
+}
+
+type Deferred<T> = { promise: Promise<T>; resolve(v: T): void; reject(e: unknown): void }
+function deferred<T>(): Deferred<T> {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+const flush = async (n = 5) => {
+  for (let i = 0; i < n; i++) await new Promise<void>((r) => setImmediate(r))
+}
+
+function rec(id: string, parentID?: string, extra: Partial<SessionRecord> = {}): SessionRecord {
+  return { id, ...(parentID === undefined ? {} : { parentID }), projectID: "P1", locationKey: "L1", ...extra }
+}
+
+type Log = string[]
+
+/**
+ * Scriptable fake ReadPort. By default it answers from `world` immediately; each method
+ * can be replaced. Every call is logged in order.
+ */
+class FakePort implements ReadPort {
+  world: SessionRecord[]
+  log: Log = []
+  activeSet = new Set<string>()
+  listeners = new Set<(e: ReadEvent) => void>()
+  unsubscribed = 0
+  signals: AbortSignal[] = []
+  owners: readonly string[] | undefined = undefined
+  cache = new Map<string, SessionMessages>()
+  activeImpl?: (signal: AbortSignal) => Promise<ReadonlySet<string>>
+  getImpl?: (id: string, signal: AbortSignal) => Promise<SessionRecord>
+  childrenImpl?: (parent: string) => Promise<{ records: readonly SessionRecord[] }>
+  syncImpl?: (id: string) => Promise<void>
+  constructor(world: SessionRecord[]) {
+    this.world = world
+  }
+  async get(id: string, signal: AbortSignal): Promise<SessionRecord> {
+    this.log.push(`get:${id}`)
+    this.signals.push(signal)
+    if (this.getImpl) return this.getImpl(id, signal)
+    const found = this.world.find((r) => r.id === id)
+    if (!found) throw new Error("missing")
+    return found
+  }
+  async children(parent: string, _cursor: string | undefined, signal: AbortSignal) {
+    this.log.push(`children:${parent}`)
+    this.signals.push(signal)
+    if (this.childrenImpl) return this.childrenImpl(parent)
+    return { records: this.world.filter((r) => r.parentID === parent) }
+  }
+  async active(signal: AbortSignal): Promise<ReadonlySet<string>> {
+    this.log.push("active")
+    this.signals.push(signal)
+    if (this.activeImpl) return this.activeImpl(signal)
+    return new Set(this.activeSet)
+  }
+  messages(id: string): SessionMessages {
+    return this.cache.get(id) ?? { assistants: [], boundaryKnown: true }
+  }
+  async syncMessages(id: string): Promise<void> {
+    this.log.push(`sync:${id}`)
+    if (this.syncImpl) return this.syncImpl(id)
+  }
+  runningJobOwners(root: string): readonly string[] | undefined {
+    this.log.push(`jobs:${root}`)
+    return this.owners
+  }
+  subscribe(listener: (e: ReadEvent) => void): () => void {
+    this.log.push("subscribe")
+    this.listeners.add(listener)
+    return () => {
+      this.unsubscribed++
+      this.listeners.delete(listener)
+    }
+  }
+  emit(event: ReadEvent): void {
+    for (const l of [...this.listeners]) l(event)
+  }
+  count(entry: string): number {
+    return this.log.filter((l) => l === entry).length
+  }
+  structureReads(): number {
+    return this.log.filter((l) => l.startsWith("get:") || l.startsWith("children:")).length
+  }
+}
+
+const family = () => [rec("R"), rec("C", "R"), rec("S", "R"), rec("G", "C")]
+const statuses = (s: GraphSnapshot) => Object.fromEntries(s.nodes.map((n) => [n.id, n.currentStatus]))
+
+async function started(world = family(), activeSet: string[] = []) {
+  const port = new FakePort(world)
+  port.activeSet = new Set(activeSet)
+  const clock = new FakeClock()
+  const controller = createController(port, clock)
+  const published: GraphSnapshot[] = []
+  controller.subscribe((s) => published.push(s))
+  const release = controller.acquire("C")
+  await flush()
+  return { port, clock, controller, published, release }
+}
+
+test("subscribe is started before the first read; listener gets current value then updates", async () => {
+  const port = new FakePort(family())
+  const clock = new FakeClock()
+  const controller = createController(port, clock)
+  const seen: GraphSnapshot[] = []
+  controller.subscribe((s) => seen.push(s))
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0]?.completeness, "loading")
+  controller.acquire("C")
+  assert.equal(port.log[0], "subscribe")
+  assert.ok(port.log.indexOf("get:C") > 0)
+  assert.ok(port.log.indexOf("active") > 0)
+  await flush()
+  const last = seen.at(-1)
+  assert.equal(last?.completeness, "complete")
+  assert.deepEqual(last?.nodes.map((n) => n.id), ["R", "C", "S", "G"])
+  assert.equal(controller.snapshot(), last)
+  const late: GraphSnapshot[] = []
+  const off = controller.subscribe((s) => late.push(s))
+  assert.deepEqual(late, [last])
+  off()
+})
+
+test("fresh active snapshot with R,C => running, others idle; activity before it is unknown", async () => {
+  const port = new FakePort(family())
+  port.activeSet = new Set(["R", "C", "OTHER"])
+  const gate = deferred<void>()
+  const realActive = port.active.bind(port)
+  port.activeImpl = async (signal) => {
+    await gate.promise
+    port.activeImpl = undefined
+    return realActive(signal)
+  }
+  const clock = new FakeClock()
+  const controller = createController(port, clock)
+  controller.acquire("C")
+  await flush()
+  assert.deepEqual(statuses(controller.snapshot()), { R: "unknown", C: "unknown", S: "unknown", G: "unknown" })
+  assert.equal(controller.snapshot().activityFreshness, "unknown")
+  gate.resolve()
+  await flush()
+  assert.deepEqual(statuses(controller.snapshot()), { R: "running", C: "running", S: "idle", G: "idle" })
+  assert.equal(controller.snapshot().activityFreshness, "fresh")
+})
+
+test("active failure => unknown statuses (never idle)", async () => {
+  const port = new FakePort(family())
+  port.activeImpl = async () => {
+    throw new Error("raw failure")
+  }
+  const controller = createController(port, new FakeClock())
+  controller.acquire("C")
+  await flush()
+  assert.deepEqual(statuses(controller.snapshot()), { R: "unknown", C: "unknown", S: "unknown", G: "unknown" })
+  assert.notEqual(controller.snapshot().activityFreshness, "fresh")
+})
+
+test("started during active request is not overwritten by an older empty set", async () => {
+  const { port, clock, controller } = await started()
+  const pending = deferred<ReadonlySet<string>>()
+  port.activeImpl = () => pending.promise
+  clock.advance(LIMITS.activeIntervalMs)
+  assert.equal(port.count("active"), 2)
+  port.emit({ kind: "execution", sessionID: "S", state: "started", at: 5000 })
+  assert.equal(statuses(controller.snapshot()).S, "running")
+  pending.resolve(new Set())
+  await flush()
+  assert.equal(statuses(controller.snapshot()).S, "running")
+  assert.equal(statuses(controller.snapshot()).C, "idle")
+})
+
+test("terminal during active request is not overwritten by an older running set", async () => {
+  const { port, clock, controller } = await started(family(), ["R"])
+  assert.equal(statuses(controller.snapshot()).R, "running")
+  const pending = deferred<ReadonlySet<string>>()
+  port.activeImpl = () => pending.promise
+  clock.advance(LIMITS.activeIntervalMs)
+  port.emit({ kind: "execution", sessionID: "R", state: "succeeded", at: 5000 })
+  pending.resolve(new Set(["R"]))
+  await flush()
+  const r = controller.snapshot().nodes.find((n) => n.id === "R")
+  assert.equal(r?.currentStatus, "idle")
+  assert.equal(r?.lastOutcome, "succeeded")
+})
+
+test("events after a fresh snapshot apply; started time drives elapsed", async () => {
+  const { port, clock, controller } = await started()
+  clock.t = 1000
+  port.emit({ kind: "execution", sessionID: "C", state: "started", at: 1000 })
+  clock.t = 4000
+  port.emit({ kind: "observation", sessionID: "C" })
+  clock.advance(0)
+  const c = controller.snapshot().nodes.find((n) => n.id === "C")
+  assert.equal(c?.currentStatus, "running")
+  assert.equal(c?.busyAt, 1000)
+  assert.equal(c?.elapsedMs, 3000)
+})
+
+test("shutdown => unknown (not success) and an immediate re-read", async () => {
+  const { port, controller } = await started(family(), ["C"])
+  const before = port.count("active")
+  port.emit({ kind: "execution", sessionID: "C", state: "shutdown", at: 10 })
+  const c = controller.snapshot().nodes.find((n) => n.id === "C")
+  assert.equal(c?.currentStatus, "unknown")
+  assert.equal(c?.lastOutcome, undefined)
+  assert.equal(port.count("active"), before + 1)
+})
+
+test("time contradiction => unknown and re-read", async () => {
+  const { port, controller } = await started()
+  port.emit({ kind: "execution", sessionID: "C", state: "started", at: 500 })
+  const before = port.count("active")
+  port.emit({ kind: "execution", sessionID: "C", state: "succeeded", at: 400 })
+  assert.equal(statuses(controller.snapshot()).C, "unknown")
+  assert.equal(port.count("active"), before + 1)
+})
+
+test("TTL 15000ms without a newer success => stale/unknown", async () => {
+  const { port, clock, controller } = await started(family(), ["C"])
+  port.activeImpl = () => new Promise(() => {})
+  clock.advance(LIMITS.activeTtlMs - 1)
+  assert.equal(controller.snapshot().activityFreshness, "fresh")
+  assert.equal(statuses(controller.snapshot()).C, "running")
+  clock.advance(1)
+  assert.equal(controller.snapshot().activityFreshness, "stale")
+  assert.equal(statuses(controller.snapshot()).C, "unknown")
+})
+
+test("R1 pending then R2 acquire: old generation result is never published", async () => {
+  const world = [...family(), rec("R2"), rec("K", "R2")]
+  const port = new FakePort(world)
+  const gate = deferred<SessionRecord>()
+  port.getImpl = async (id) => {
+    if (id === "C") return gate.promise
+    const found = world.find((r) => r.id === id)
+    if (!found) throw new Error("missing")
+    return found
+  }
+  const controller = createController(port, new FakeClock())
+  const seen: GraphSnapshot[] = []
+  controller.subscribe((s) => seen.push(s))
+  controller.acquire("C")
+  await flush()
+  const firstSignal = port.signals[0]
+  controller.acquire("K")
+  assert.equal(firstSignal?.aborted, true)
+  await flush()
+  gate.resolve(rec("C", "R"))
+  await flush()
+  assert.ok(seen.every((s) => s.scope?.rootID !== "R"))
+  assert.equal(controller.snapshot().scope?.rootID, "R2")
+  assert.deepEqual(controller.snapshot().nodes.map((n) => n.id), ["R2", "K"])
+})
+
+test("last lease release: unsubscribe, timers cleared, abort; late sync ignored; release idempotent", async () => {
+  const { port, clock, controller, published, release } = await started()
+  const sync = deferred<void>()
+  port.syncImpl = () => sync.promise
+  controller.observe("C")
+  port.activeImpl = () => new Promise(() => {})
+  clock.advance(LIMITS.activeIntervalMs)
+  const inflight = port.signals.at(-1)
+  assert.equal(inflight?.aborted, false)
+  const second = controller.acquire("C")
+  release()
+  release()
+  assert.equal(port.unsubscribed, 0)
+  second()
+  assert.equal(port.unsubscribed, 1)
+  await flush()
+  assert.equal(clock.timers.size, 0)
+  assert.equal(inflight?.aborted, true)
+  const count = published.length
+  sync.resolve()
+  await flush()
+  clock.advance(60000)
+  await flush()
+  assert.equal(published.length, count)
+  assert.equal(port.listeners.size, 0)
+})
+
+test("multiple views on the same root share one poll", async () => {
+  const { port, clock, controller } = await started()
+  controller.acquire("C")
+  controller.acquire("C")
+  await flush()
+  assert.equal(port.count("active"), 1)
+  assert.equal(port.count("get:C"), 1)
+  assert.equal(port.count("subscribe"), 1)
+  clock.advance(LIMITS.activeIntervalMs)
+  await flush()
+  assert.equal(port.count("active"), 2)
+})
+
+test("polling cadence: active every 5s, membership every 30s", async () => {
+  const { port, clock } = await started()
+  const reads = port.structureReads()
+  for (let i = 0; i < 6; i++) {
+    clock.advance(LIMITS.activeIntervalMs)
+    await flush()
+  }
+  assert.equal(port.count("active"), 7)
+  assert.equal(port.count("get:C"), 2)
+  assert.equal(port.structureReads(), reads * 2)
+})
+
+test("known parent child create => dirty, debounced 250ms re-read", async () => {
+  const { port, clock, published } = await started()
+  const before = port.count("get:C")
+  const count = published.length
+  port.emit({ kind: "structure", sessionID: "N", parentID: "C", action: "created" })
+  clock.advance(LIMITS.debounceMs - 1)
+  port.emit({ kind: "structure", sessionID: "N2", parentID: "S", action: "created" })
+  clock.advance(LIMITS.debounceMs - 1)
+  assert.equal(port.count("get:C"), before)
+  clock.advance(1)
+  assert.equal(port.count("get:C"), before + 1)
+  assert.equal(published.length, count)
+})
+
+test("known delete/change => immediately uncertain (unknown + partial), then re-read", async () => {
+  const { port, clock, controller } = await started(family(), ["S", "G"])
+  port.emit({ kind: "structure", sessionID: "S", action: "deleted" })
+  let s = controller.snapshot()
+  assert.equal(s.completeness, "partial")
+  assert.equal(statuses(s).S, "unknown")
+  port.emit({ kind: "structure", sessionID: "G", action: "changed" })
+  s = controller.snapshot()
+  assert.equal(statuses(s).G, "unknown")
+  port.world = port.world.filter((r) => r.id !== "S")
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  s = controller.snapshot()
+  assert.equal(s.completeness, "complete")
+  assert.deepEqual(s.nodes.map((n) => n.id), ["R", "C", "G"])
+})
+
+test("events for another root never update the display", async () => {
+  const { port, clock, published } = await started()
+  const count = published.length
+  const reads = port.structureReads()
+  port.emit({ kind: "structure", sessionID: "Z", parentID: "OTHER", action: "created" })
+  port.emit({ kind: "structure", sessionID: "Z", action: "created" })
+  port.emit({ kind: "structure", sessionID: "Z", action: "deleted" })
+  port.emit({ kind: "execution", sessionID: "Z", state: "started", at: 1 })
+  port.emit({ kind: "observation", sessionID: "Z" })
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  assert.equal(published.length, count)
+  assert.equal(port.structureReads(), reads)
+})
+
+test("structure change during a fetch is not published as complete", async () => {
+  const port = new FakePort(family())
+  const gate = deferred<void>()
+  port.childrenImpl = async (parent) => {
+    if (parent === "R") await gate.promise
+    return { records: port.world.filter((r) => r.parentID === parent) }
+  }
+  const clock = new FakeClock()
+  const controller = createController(port, clock)
+  const seen: GraphSnapshot[] = []
+  controller.subscribe((s) => seen.push(s))
+  controller.acquire("C")
+  await flush()
+  port.emit({ kind: "structure", sessionID: "N", parentID: "S", action: "created" })
+  gate.resolve()
+  await flush()
+  assert.ok(seen.every((s) => s.completeness !== "complete"))
+  assert.equal(controller.snapshot().completeness, "partial")
+  port.childrenImpl = undefined
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+  assert.equal(controller.snapshot().completeness, "complete")
+})
+
+test("server.connected => new generation, active unknown until re-read", async () => {
+  const { port, controller } = await started(family(), ["C"])
+  const generation = controller.snapshot().scope?.generation ?? 0
+  const pending = deferred<ReadonlySet<string>>()
+  port.activeImpl = () => pending.promise
+  port.emit({ kind: "connected" })
+  assert.equal(controller.snapshot().activityFreshness, "unknown")
+  await flush()
+  assert.equal(controller.snapshot().scope?.generation, generation + 1)
+  assert.equal(statuses(controller.snapshot()).C, "unknown")
+  pending.resolve(new Set(["C"]))
+  await flush()
+  assert.equal(statuses(controller.snapshot()).C, "running")
+})
+
+test("ticks and refreshes never duplicate an in-flight request of the same kind", async () => {
+  const { port, clock, controller } = await started()
+  const active = deferred<ReadonlySet<string>>()
+  port.activeImpl = () => active.promise
+  const membership = deferred<SessionRecord>()
+  port.getImpl = () => membership.promise
+  controller.refresh()
+  controller.refresh()
+  clock.advance(LIMITS.activeIntervalMs - 1)
+  controller.refresh()
+  assert.equal(port.count("active"), 2)
+  assert.equal(port.count("get:C"), 2)
+  active.resolve(new Set())
+  membership.resolve(rec("C", "R"))
+  await flush()
+  // exactly one coalesced follow-up of each kind
+  assert.equal(port.count("active"), 3)
+  assert.equal(port.count("get:C"), 3)
+})
+
+test("hung active request: deadline 5s ends it, next tick starts only after", async () => {
+  const { port, clock, controller } = await started(family(), ["C"])
+  port.activeImpl = () => new Promise(() => {})
+  clock.advance(LIMITS.activeIntervalMs)
+  assert.equal(port.count("active"), 2)
+  clock.advance(LIMITS.requestDeadlineMs - 1)
+  assert.equal(port.count("active"), 2)
+  clock.advance(1)
+  await flush()
+  assert.notEqual(controller.snapshot().activityFreshness, "fresh")
+  assert.equal(port.signals.at(-1)?.aborted, true)
+  assert.equal(port.count("active"), 2)
+  clock.advance(LIMITS.activeIntervalMs)
+  assert.equal(port.count("active"), 3)
+})
+
+test("navigation guard: valid selected => true", async () => {
+  const { controller } = await started()
+  assert.equal(await controller.canNavigate("G"), true)
+  assert.equal(await controller.canNavigate("R"), true)
+})
+
+test("navigation guard: out of scope / deleted / read fail / parent or project mismatch => false", async () => {
+  const { port, controller } = await started([...family(), rec("X")])
+  assert.equal(await controller.canNavigate("X"), false)
+  assert.equal(await controller.canNavigate("NOPE"), false)
+  port.world = port.world.filter((r) => r.id !== "G")
+  assert.equal(await controller.canNavigate("G"), false)
+  port.world = [...family().filter((r) => r.id !== "G"), rec("G", "S")]
+  assert.equal(await controller.canNavigate("G"), false)
+  port.world = [...family().filter((r) => r.id !== "C"), rec("C", "R", { projectID: "P2" })]
+  assert.equal(await controller.canNavigate("G"), false)
+  port.world = family()
+  port.getImpl = async () => {
+    throw new Error("fail")
+  }
+  assert.equal(await controller.canNavigate("C"), false)
+})
+
+test("navigation guard: generation change while checking => false", async () => {
+  const { port, controller } = await started()
+  const gate = deferred<SessionRecord>()
+  port.getImpl = () => gate.promise
+  const result = controller.canNavigate("G")
+  port.emit({ kind: "connected" })
+  gate.resolve(rec("G", "C"))
+  assert.equal(await result, false)
+})
+
+test("navigation guard: 5s per read deadline => false", async () => {
+  const { port, clock, controller } = await started()
+  port.getImpl = () => new Promise(() => {})
+  const result = controller.canNavigate("G")
+  await flush()
+  clock.advance(LIMITS.requestDeadlineMs)
+  assert.equal(await result, false)
+})
+
+test("observe: selected node sync first, max 1 in flight, only the latest queued", async () => {
+  const { port, controller } = await started()
+  const first = deferred<void>()
+  port.syncImpl = () => first.promise
+  controller.observe("C")
+  controller.observe("S")
+  controller.observe("G")
+  controller.observe("X")
+  assert.deepEqual(port.log.filter((l) => l.startsWith("sync:")), ["sync:C"])
+  port.syncImpl = undefined
+  first.resolve()
+  await flush()
+  assert.deepEqual(port.log.filter((l) => l.startsWith("sync:")), ["sync:C", "sync:G"])
+})
+
+test("observe: cache sync past its deadline degrades and does not stack new syncs", async () => {
+  const world = [rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "sel" } })]
+  const { port, clock, controller } = await started(world, ["C"])
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a", model: { providerID: "p", modelID: "obs" }, createdAt: 200, tools: [] }],
+  })
+  clock.t = 300
+  controller.refresh()
+  await flush()
+  assert.equal(controller.snapshot().nodes[1]?.modelProvenance, "current-observed")
+  const hung = deferred<void>()
+  port.syncImpl = () => hung.promise
+  controller.observe("C")
+  clock.advance(LIMITS.requestDeadlineMs)
+  assert.equal(controller.snapshot().nodes[1]?.modelProvenance, "selected")
+  controller.observe("C")
+  controller.observe("R")
+  assert.equal(port.log.filter((l) => l.startsWith("sync:")).length, 1)
+  hung.resolve()
+  await flush()
+  assert.deepEqual(port.log.filter((l) => l.startsWith("sync:")), ["sync:C", "sync:R"])
+})
+
+test("background job owners are limited to the scope and omitted when unknown", async () => {
+  const { port, controller } = await started()
+  assert.equal("backgroundRunningOwners" in controller.snapshot(), false)
+  port.owners = ["C", "ELSEWHERE", "G"]
+  controller.refresh()
+  await flush()
+  assert.deepEqual(controller.snapshot().backgroundRunningOwners, ["C", "G"])
+  assert.ok(port.log.includes("jobs:R"))
+  // a running job owner is not the same as the owner itself running
+  assert.equal(statuses(controller.snapshot()).C, "idle")
+})
+
+test("dispose stops everything and later acquire is a no-op", async () => {
+  const { port, clock, controller } = await started()
+  controller.dispose()
+  assert.equal(port.unsubscribed, 1)
+  await flush()
+  assert.equal(clock.timers.size, 0)
+  const before = port.log.length
+  const release = controller.acquire("C")
+  release()
+  controller.refresh()
+  controller.observe("C")
+  assert.equal(await controller.canNavigate("C"), false)
+  assert.equal(port.log.length, before)
+})
+
+test("unavailable scope publishes unavailable, never reusing the previous root", async () => {
+  const { port, controller } = await started()
+  port.getImpl = async () => {
+    throw new Error("gone")
+  }
+  port.emit({ kind: "connected" })
+  await flush()
+  const s = controller.snapshot()
+  assert.equal(s.completeness, "unavailable")
+  assert.equal(s.scope, undefined)
+  assert.deepEqual(s.nodes, [])
+})
+
+test("shutdown for an unscoped session during the initial load triggers no extra reads", async () => {
+  const port = new FakePort(family())
+  const gate = deferred<SessionRecord>()
+  port.getImpl = async (id) => (id === "C" ? gate.promise : port.world.find((r) => r.id === id)!)
+  const controller = createController(port, new FakeClock())
+  controller.acquire("C")
+  port.emit({ kind: "execution", sessionID: "ELSEWHERE", state: "shutdown", at: 1 })
+  gate.resolve(rec("C", "R"))
+  await flush()
+  assert.equal(port.count("get:C"), 1)
+  assert.equal(port.count("active"), 1)
+  assert.equal(controller.snapshot().completeness, "complete")
+})
