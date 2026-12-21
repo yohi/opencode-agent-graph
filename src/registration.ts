@@ -48,14 +48,17 @@ export function asciiOption(options: unknown): boolean {
   return typeof options === "object" && options !== null && (options as { ascii?: unknown }).ascii === true
 }
 
-/** Panel content mode by host width (cells). Under 24: summary only; under 40: agent + status. */
-export function panelLayout(width: number): { mode: "summary" | "compact" | "full"; contentWidth: number } {
-  const w = Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 0
-  // Reserve one column on each side for host scrollbar / padding.
-  const contentWidth = Math.max(0, w - 2)
-  if (w < 24) return { mode: "summary", contentWidth }
-  if (w < 40) return { mode: "compact", contentWidth }
-  return { mode: "full", contentWidth }
+/**
+ * Single owner of the host-width tiers (spec §3.2): under 24 summary only, under 40 agent + status,
+ * 40+ with detail line. `rowWidth` is the width handed to `formatRow`; it equals the host width so
+ * formatRow's own 24/40 thresholds select exactly the same tier (no second padding subtraction).
+ * Selection is therefore shown by highlight, not by an extra marker column.
+ */
+export function panelLayout(width: number): { mode: "summary" | "compact" | "full"; rowWidth: number } {
+  const rowWidth = Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 0
+  if (rowWidth < 24) return { mode: "summary", rowWidth }
+  if (rowWidth < 40) return { mode: "compact", rowWidth }
+  return { mode: "full", rowWidth }
 }
 
 /** Panel keys only when the host says the panel is focused, our target renderable is focused, and the panel is ours. */
@@ -223,36 +226,11 @@ export function registerPlugin(context: Context, deps: RegisterDeps): (() => voi
 
   const ui = context.ui
   let active = true
-  const controller = deps.createController(context)
+  let controller: Controller | undefined
   const disposers: Array<() => void> = []
 
-  disposers.push(
-    ui.slot({
-      append: "sidebar.content",
-      render: (input) => deps.sidebar(input, controller),
-    }),
-  )
-  disposers.push(
-    ui.slot({
-      append: "session.panel",
-      render: (input) =>
-        deps.show(
-          () => active && isOwnPanel(input.name),
-          () => deps.panel(input, controller),
-        ),
-    }),
-  )
-
-  const command = createOpenCommand({
-    active: () => active,
-    currentRoute: () => ui.router.current(),
-    openPanel: (name, options) => ui.panel.open(name, options),
-    toast: (options) => ui.toast.show(options),
-  })
-  context.keymap.layer(() => ({ enabled: () => active, commands: [command] }))
-
-  return () => {
-    if (!active) return
+  const cleanup = () => {
+    if (!active && controller === undefined && disposers.length === 0) return
     active = false
     closeOwnPanel(ui.panel)
     for (const dispose of disposers.splice(0)) {
@@ -262,6 +240,46 @@ export function registerPlugin(context: Context, deps: RegisterDeps): (() => voi
         // continue cleanup
       }
     }
-    controller.dispose()
+    const owned = controller
+    controller = undefined
+    try {
+      owned?.dispose()
+    } catch {
+      // ignore
+    }
   }
+
+  try {
+    const shared = deps.createController(context)
+    controller = shared
+    disposers.push(
+      ui.slot({
+        append: "sidebar.content",
+        render: (input) => deps.sidebar(input, shared),
+      }),
+    )
+    disposers.push(
+      ui.slot({
+        append: "session.panel",
+        render: (input) =>
+          deps.show(
+            () => active && isOwnPanel(input.name),
+            () => deps.panel(input, shared),
+          ),
+      }),
+    )
+    const command = createOpenCommand({
+      active: () => active,
+      currentRoute: () => ui.router.current(),
+      openPanel: (name, options) => ui.panel.open(name, options),
+      toast: (options) => ui.toast.show(options),
+    })
+    context.keymap.layer(() => ({ enabled: () => active, commands: [command] }))
+  } catch {
+    // Fail closed: never leave a partial registration behind.
+    cleanup()
+    return undefined
+  }
+
+  return cleanup
 }

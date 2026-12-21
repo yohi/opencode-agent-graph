@@ -86,9 +86,11 @@ export function AgentGraphPanel(props: {
     }),
   )
   createEffect(
-    on([selected, rows, target], ([id, list, box]) => {
+    // Only when the selected ID (or the scroll target) changes: snapshot updates must not
+    // pull a user's wheel scroll back. `rows` is read untracked inside `on`.
+    on([selected, target], ([id, box]) => {
       if (id === undefined || box === undefined) return
-      const index = list.findIndex((r) => r.id === id)
+      const index = rows().findIndex((r) => r.id === id)
       if (index < 0) return
       try {
         box.scrollChildIntoView(rowID(index))
@@ -128,10 +130,13 @@ export function AgentGraphPanel(props: {
         props.controller.snapshot().scope?.generation === c.generation &&
         sessionRouteID(router.current()) === c.routeSessionID,
       navigate: (destination) => router.navigate(destination),
-    }).then((result) => {
-      navigating = false
-      if (alive) setNotice(navigationMessage(result))
     })
+      .then((result) => {
+        if (alive) setNotice(navigationMessage(result))
+      })
+      .finally(() => {
+        navigating = false
+      })
   }
 
   const fullscreen = () => {
@@ -171,19 +176,20 @@ export function AgentGraphPanel(props: {
         <For each={rows()}>
           {(row, index) => {
             const isSelected = () => row.id === selected()
-            const text = () => formatRow(row, Math.max(0, layout().contentWidth - 2), props.ascii)
+            // panelLayout owns the width tiers; rowWidth is passed unchanged to formatRow.
+            const text = () => formatRow(row, layout().rowWidth, props.ascii)
             return (
               <box
                 id={rowID(index())}
                 flexDirection="column"
                 backgroundColor={isSelected() ? theme().background.selection : undefined}
               >
-                <text fg={theme().text.base} wrapMode="none" truncate>
-                  {`${isSelected() ? ">" : " "} ${text().primary}`}
+                <text fg={isSelected() ? theme().text.selection : theme().text.base} wrapMode="none" truncate>
+                  {text().primary}
                 </text>
                 <Show when={text().detail}>
                   <text fg={theme().text.muted} wrapMode="none" truncate>
-                    {`  ${text().detail ?? ""}`}
+                    {text().detail ?? ""}
                   </text>
                 </Show>
               </box>

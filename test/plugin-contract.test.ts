@@ -19,6 +19,7 @@ import {
   sessionRouteID,
   summaryLines,
 } from "../src/registration.ts"
+import { cellWidth, formatRow } from "../src/presentation.ts"
 import type { GraphNode, GraphSnapshot, TreeRow } from "../src/types.ts"
 
 type AnyObj = Record<string, any>
@@ -170,7 +171,8 @@ test("non-target host: no registration, no read, no controller, at most one toas
     assert.equal(host.slots.length, 0, version)
     assert.equal(host.layers.length, 0, version)
     assert.equal(host.opened.length, 0, version)
-    assert.ok(host.toasts.length <= 1, version)
+    assert.equal(host.toasts.length, 1, `${version}: exactly one toast when the API exists`)
+    assert.equal(host.toasts[0].message, MESSAGES.unsupportedHost)
     for (const key of host.log) assert.ok(key === "app" || key === "ui", `${version}: accessed ${key}`)
   }
 })
@@ -206,6 +208,46 @@ test("target host: one controller, additive slots only, one command layer", () =
   assert.equal(host.layers.length, 1)
   assert.equal(host.opened.length, 0, "no automatic open")
   assert.equal(host.log.includes("navigate"), false)
+})
+
+test("registration failure mid-setup rolls back and leaves nothing registered", () => {
+  const host = fakeHost("2.5.1")
+  const fc = fakeController()
+  ;(host.context as AnyObj).keymap.layer = () => {
+    throw new Error("layer failed")
+  }
+  const cleanup = registerPlugin(host.context as never, { createController: () => fc.controller, ...views })
+  assert.equal(cleanup, undefined)
+  assert.equal(host.slots.length, 2)
+  assert.equal(host.disposedSlots, 2, "both slots unregistered")
+  assert.deepEqual(fc.calls, ["dispose"], "controller disposed")
+  assert.equal(host.log.includes("navigate"), false)
+  const panel = host.slots.find((s) => s.append === "session.panel")!
+  assert.equal(panel.render({ name: PANEL_NAME, sessionID: "s1" }), undefined, "inactive after rollback")
+
+  const host2 = fakeHost("2.5.1")
+  const fc2 = fakeController()
+  let calls = 0
+  ;(host2.context as AnyObj).ui.slot = (claim: AnyObj) => {
+    if (++calls === 2) throw new Error("slot failed")
+    host2.slots.push(claim)
+    return () => void host2.slots.splice(0)
+  }
+  assert.equal(registerPlugin(host2.context as never, { createController: () => fc2.controller, ...views }), undefined)
+  assert.equal(host2.slots.length, 0, "first slot disposed")
+  assert.deepEqual(fc2.calls, ["dispose"])
+
+  const host3 = fakeHost("2.5.1")
+  assert.equal(
+    registerPlugin(host3.context as never, {
+      createController: () => {
+        throw new Error("ctrl failed")
+      },
+      ...views,
+    }),
+    undefined,
+  )
+  assert.equal(host3.slots.length, 0)
 })
 
 test("panel slot renders only own panel name", () => {
@@ -357,15 +399,27 @@ test("panel keys require own panel + host focus + target focus", () => {
   assert.equal(panelKeysEnabled({ name: "other", focused: true }, true), false)
 })
 
-test("panelLayout: summary-only under 24, compact under 40", () => {
+test("panelLayout: one owner for host-width tiers, rowWidth matches formatRow tiers", () => {
   assert.equal(panelLayout(10).mode, "summary")
   assert.equal(panelLayout(23).mode, "summary")
   assert.equal(panelLayout(24).mode, "compact")
   assert.equal(panelLayout(39).mode, "compact")
   assert.equal(panelLayout(40).mode, "full")
   assert.equal(panelLayout(Number.NaN).mode, "summary")
-  assert.ok(panelLayout(80).contentWidth <= 80)
-  assert.ok(panelLayout(0).contentWidth >= 0)
+  assert.equal(panelLayout(-5).rowWidth, 0)
+  const r: TreeRow = { ...row("a"), node: { ...node("a"), agent: "build", currentStatus: "running" } }
+  // Host width -> tier actually rendered by formatRow (no second subtraction).
+  for (const w of [24, 25, 26, 39]) {
+    const out = formatRow(r, panelLayout(w).rowWidth, false)
+    assert.match(out.primary, /running/, `host ${w}: agent+status tier`)
+    assert.equal(out.detail, undefined, `host ${w}: no detail below 40`)
+  }
+  for (const w of [40, 41, 42, 80]) {
+    const out = formatRow(r, panelLayout(w).rowWidth, false)
+    assert.equal(typeof out.detail, "string", `host ${w}: detail tier`)
+    assert.ok(cellWidth(out.primary) <= w && cellWidth(out.detail!) <= w, `host ${w}: fits`)
+  }
+  for (const w of [24, 39]) assert.ok(cellWidth(formatRow(r, panelLayout(w).rowWidth, false).primary) <= w)
 })
 
 test("asciiOption only accepts explicit true", () => {

@@ -63,7 +63,7 @@ Panel を閉じる・Escape・リサイズは OpenCode Host の操作に従い�
 | `Unknown · <理由>` | Root を確定できない等。理由は固定の分類のみ表示 |
 | `Background jobs: N sessions` | Background Job が稼働中の Session 数（実験的 API による補助表示） |
 
-幅が 40 列未満ではモデル等の詳細行を省略し、24 列未満では Summary のみを表示します。
+Panel の幅（Host が渡す列数）が 40 列未満ではモデル等の詳細行を省略して Agent と状態を優先し、24 列未満では Summary のみを表示します。選択中の行は背景色で強調します。
 
 ## 制約
 
