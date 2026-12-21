@@ -14,15 +14,16 @@
 | 型定義 | `@opencode/plugin` / `@opencode/client` / `@opencode/theme` 2.5.1 |
 | UI 基盤 | OpenTUI 0.9.13（`@opentui/core`, `@opentui/solid`） |
 | solid-js | 1.9.17 |
-| 本リポジトリ | `@yohi/opencode-agent-graph` 0.1.0、branch `feature/native-panel-mvp`、baseline HEAD `82885859a8f694c1c2644784bdc1e5e23a7f4065`（今回の差分は未 commit） |
+| 本リポジトリ | `@yohi/opencode-agent-graph` 0.1.0、branch `feature/native-panel-mvp`、今回の検証起点 HEAD `9e4ed9d833180cd4217ee96bd31811d8859cb010` |
 | 実機 Host の起動 | なし（未承認） |
 
 ## 2. 実行したコマンドと結果
 
 | コマンド | 結果 |
 |---|---|
-| `npm test` | tests 164 / pass 164 / fail 0 / skipped 0 |
+| `npm test` | tests 167 / pass 167 / fail 0 / skipped 0 |
 | `npm run typecheck` | `tsc --noEmit` がエラー無しで終了 |
+| `git diff --check` | エラー無しで終了 |
 | `npm pack --dry-run --ignore-scripts` | NOT_RUN（今回の差分では未実行） |
 
 この差分では package archive の内容とサイズを再確認していません。
@@ -78,7 +79,7 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 | AC-02 | Herdr 無しで `/agent-graph` が Panel を開く、Sidebar 追加 | PASS（契約のみ） | `test/plugin-contract.test.ts`（登録記述子・command・slot 追加） | NOT_RUN |
 | AC-03 | Root/Child/Grandchild、空、複数ページ、循環/欠損、上限 Partial | PASS | `test/tree.test.ts`、`test/native-read.test.ts`、`test/scope.test.ts` | NOT_RUN |
 | AC-04 | Running/Idle/Unknown、Last outcome、証拠に帰属する current model/Tool/elapsed。40列でも長い model 名より Tool 件数または Unknown を優先 | PASS | `test/activity.test.ts`、`test/presentation.test.ts`（40列の長い model 名、Tool 件数/Unknown、幅上限、既存の location 三値）、`test/controller.test.ts`。Tool/Job 根拠が不十分な表示は unknown/非表示 | NOT_RUN |
-| AC-05 | 未取得・切断・失敗・TTL・race・shutdown、A→B、revert staged/cleared/committed（公開eventの `data.to`）で旧 current を戻さない。Commit後は公開境界とordered transcriptの整合が取れない間 Unknown | PASS | `test/controller.test.ts`、`test/native-read.test.ts`（旧sync無効化、境界欠落・未切詰めcacheはUnknown、commit境界直前への切詰め確認後のみ投影）、`test/activity.test.ts` | NOT_RUN |
+| AC-05 | 未取得・切断・失敗・TTL・race・shutdown、A→B、revert staged/cleared/committed（公開eventの `data.to`）で旧 current を戻さない。Commit後は公開境界とordered transcriptの整合が取れない間 Unknown | PASS | `test/controller.test.ts`、`test/native-read.test.ts`（未切詰め・旧cache再到着・証拠上限のUnknown、境界直前への切詰め確認後の通常追記、先頭から空になった後の追記）、`test/activity.test.ts` | NOT_RUN |
 | AC-06 | 選択ノードへの遷移、構造変更・競合更新・focus/route/selection 変更時に遷移しない | PASS | `test/controller.test.ts`、`test/plugin-contract.test.ts`（proof revision と最終同期確認） | NOT_RUN |
 | AC-07 | 別 Root/Project の混入なし、cross-location と location unknown を区別しパス非開示 | PASS | `test/scope.test.ts`、`test/native-read.test.ts`、`test/activity.test.ts`、`test/presentation.test.ts` | NOT_RUN |
 | AC-08 | 24/40 columns、resize、fullscreen、フォーカス、閉じる、unload cleanup | PASS（幅計算・cleanup の契約のみ） | `test/presentation.test.ts`、`test/plugin-contract.test.ts` | NOT_RUN |

@@ -216,6 +216,17 @@ function matchesCommittedBoundary(items: unknown, boundary: CommittedBoundary): 
   return boundary.first ? transcript.ids.length === 0 : transcript.ids.at(-1) === boundary.previousID
 }
 
+function matchesTranscriptCheckpoint(previous: OrderedTranscript, next: OrderedTranscript): boolean {
+  if (previous.beginningKnown !== next.beginningKnown) return false
+  if (previous.ids.length === next.ids.length && previous.ids.every((id, index) => next.ids[index] === id)) return true
+  return (
+    previous.beginningKnown &&
+    next.beginningKnown &&
+    next.ids.length > previous.ids.length &&
+    previous.ids.every((id, index) => next.ids[index] === id)
+  )
+}
+
 /**
  * Projects the message cache before the revert boundary. `revert` is null when the
  * session is known to have no revert, a message ID when it has one.
@@ -318,7 +329,11 @@ export function createReadPort(context: Context): ReadPort {
   const syncRevision = new Map<SessionId, number>()
   /** Last ordered public transcript observed before a commit invalidates the cache. */
   const observedTranscripts = new Map<SessionId, OrderedTranscript>()
-  const committedBoundaries = new Map<SessionId, CommittedBoundary | undefined>()
+  const committedBoundaries = new Map<
+    SessionId,
+    { boundary: CommittedBoundary | undefined; revision: number; checkpoint?: OrderedTranscript }
+  >()
+  let committedEvidenceOverflow = false
   let eventRevision = 0
   const revision = (id: SessionId) => boundaryRevision.get(id) ?? 0
   const remember = (record: SessionRecord, expectedRevision: number) => {
@@ -355,7 +370,7 @@ export function createReadPort(context: Context): ReadPort {
     },
     messages(id) {
       const revert = boundaries.get(id)
-      if (revert === undefined) return UNKNOWN_MESSAGES
+      if (revert === undefined || committedEvidenceOverflow) return UNKNOWN_MESSAGES
       if (revision(id) > 0 && syncRevision.get(id) !== revision(id)) return UNKNOWN_MESSAGES
       try {
         const items: unknown = context.data.session.message.list(id)
@@ -372,8 +387,23 @@ export function createReadPort(context: Context): ReadPort {
         }
         if (committedBoundaries.has(id)) {
           const committed = committedBoundaries.get(id)
-          if (revert !== null || committed === undefined || !matchesCommittedBoundary(items, committed)) {
+          if (
+            revert !== null ||
+            committed === undefined ||
+            committed.revision !== revision(id) ||
+            committed.boundary === undefined
+          ) {
             return UNKNOWN_MESSAGES
+          }
+          const transcript = transcriptIDs(items)
+          if (!transcript) return UNKNOWN_MESSAGES
+          if (committed.checkpoint === undefined) {
+            if (!matchesCommittedBoundary(items, committed.boundary)) return UNKNOWN_MESSAGES
+            committed.checkpoint = transcript
+          } else {
+            if (transcript.ids.includes(committed.boundary.messageID)) return UNKNOWN_MESSAGES
+            if (!matchesTranscriptCheckpoint(committed.checkpoint, transcript)) return UNKNOWN_MESSAGES
+            committed.checkpoint = transcript
           }
         }
         return projectMessages(items, revert)
@@ -403,16 +433,16 @@ export function createReadPort(context: Context): ReadPort {
               ? committedBoundary(observedTranscripts.get(event.sessionID), event.boundaryID)
               : undefined
           committedBoundaries.delete(event.sessionID)
-          if (event.state === "committed") {
-            committedBoundaries.set(event.sessionID, committed)
-            observedTranscripts.delete(event.sessionID)
-            if (committedBoundaries.size > BOUNDARY_MEMO_LIMIT) {
-              const oldest = committedBoundaries.keys().next().value
-              if (oldest !== undefined) committedBoundaries.delete(oldest)
-            }
-          }
           eventRevision++
           boundaryRevision.set(event.sessionID, revision(event.sessionID) + 1)
+          if (event.state === "committed") {
+            committedBoundaries.set(event.sessionID, { boundary: committed, revision: revision(event.sessionID) })
+            observedTranscripts.delete(event.sessionID)
+            if (committedBoundaries.size > BOUNDARY_MEMO_LIMIT) {
+              committedEvidenceOverflow = true
+              committedBoundaries.clear()
+            }
+          }
           boundaries.delete(event.sessionID)
           syncRevision.delete(event.sessionID)
         }

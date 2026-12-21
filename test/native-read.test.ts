@@ -633,6 +633,81 @@ test("committed revert requires transcript truncation evidence, not a resolved c
   assert.deepEqual(coherentPort.messages("R").assistants.map((item) => item.messageID), ["a1"])
 })
 
+test("committed revert exposes verified normal appends but rejects a returning old cache", async () => {
+  let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+
+  transcript = [rawAssistant("a1", 100)]
+  spy.emit({ id: "commit", type: "session.revert.committed", data: { sessionID: "R", to: "a2" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1"])
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a4", 400)]
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a4"])
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  assert.deepEqual(port.messages("R"), { assistants: [], boundaryKnown: false })
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a4", 400)]
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a1", "a4"])
+})
+
+test("committed revert accepts a normal append after truncating the transcript to empty", async () => {
+  let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+
+  transcript = []
+  spy.emit({ id: "commit", type: "session.revert.committed", data: { sessionID: "R", to: "a1" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.deepEqual(port.messages("R").assistants, [])
+
+  transcript = [rawAssistant("a3", 300)]
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a3"])
+})
+
+test("committed revert stays unknown when bounded commit evidence is evicted", async () => {
+  const evictedID = "R0"
+  let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
+  const spy = readContext({
+    get: async (input) => rawSession({ id: (input as { sessionID: string }).sessionID }),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+
+  for (let i = 0; i <= 1000; i++) {
+    const id = `R${i}`
+    transcript = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
+    await port.get(id, new AbortController().signal)
+    port.messages(id)
+    spy.emit({ id: `commit-${i}`, type: "session.revert.committed", data: { sessionID: id, to: "a2" } })
+  }
+
+  transcript = [rawAssistant("a1", 100)]
+  await port.get(evictedID, new AbortController().signal)
+  await port.syncMessages(evictedID)
+  assert.deepEqual(port.messages(evictedID), { assistants: [], boundaryKnown: false })
+})
+
 test("read port messages: children pages also record revert boundaries", async () => {
   const spy = readContext({
     list: async () => ({ data: [rawSession({ id: "C", parentID: "R", revert: undefined })], cursor: {} }),
