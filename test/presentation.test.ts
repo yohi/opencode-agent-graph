@@ -79,6 +79,25 @@ test("formatRow width tiers", () => {
   assert.ok(wide.detail?.includes("5s"))
 })
 
+test("formatRow reserves status before truncating long agents at 24–39 columns", () => {
+  for (const width of [24, 30, 39]) {
+    const longAgent = mk(
+      { agent: "agent-name-that-is-much-too-long", currentStatus: "idle", lastOutcome: "interrupted" },
+      2,
+      false,
+      [false, true],
+    )
+    const result = formatRow(longAgent, width, false)
+    assert.ok(result.primary.includes("idle (interrupted)"), result.primary)
+    maxW(longAgent, width, false)
+
+    const shortAgent = mk({ agent: "build", currentStatus: "running" })
+    const short = formatRow(shortAgent, width, false)
+    assert.ok(short.primary.includes("build") && short.primary.includes("running"), short.primary)
+    maxW(shortAgent, width, false)
+  }
+})
+
 test("formatRow: provenance labels distinct; tools max 3", () => {
   const d = (extra: Partial<GraphNode>) => formatRow(mk(extra), 100, false).detail ?? ""
   const m = { providerID: "p", modelID: "m" }

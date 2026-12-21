@@ -45,6 +45,9 @@ Plugin ID は `opencode-agent-graph` です。
 
 Panel を閉じる・Escape・リサイズは OpenCode Host の操作に従います。
 自動で Panel を開くことはありません。
+Terminal の選択状態に対する Host の挙動は実機未確認です。受入時は Terminal を選択して
+Graph を開き、選択が解除・保存されるか、閉じて再度開いた後に自動復元されないかを確認してください。
+自動復元を前提にせず、Terminal が必要な場合はユーザーが再選択してください。
 
 ## 表示の意味
 

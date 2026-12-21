@@ -375,6 +375,24 @@ test("a child created during a stale membership read stays unknown until a post-
   assert.equal(controller.snapshot().nodes.find((node) => node.id === "N")?.currentStatus, "running")
 })
 
+test("an active result only covers membership present when that active read started", async () => {
+  const { port, clock, controller } = await started(family(), ["C"])
+  const active = deferred<ReadonlySet<string>>()
+  let activeCalls = 0
+  port.activeImpl = () => (++activeCalls === 1 ? active.promise : new Promise(() => {}))
+
+  controller.refresh()
+  await flush()
+  port.world = [...port.world, rec("N", "R")]
+  port.emit({ kind: "structure", sessionID: "N", parentID: "R", action: "created" })
+  clock.advance(LIMITS.debounceMs)
+  await flush()
+
+  active.resolve(new Set(["N"]))
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "N")?.currentStatus, "unknown")
+})
+
 test("revert event immediately hides message projections until a post-event sync succeeds", async () => {
   const world = [rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })]
   const { port, clock, controller } = await started(world, ["C"])
@@ -396,6 +414,39 @@ test("revert event immediately hides message projections until a post-event sync
   sync.resolve()
   await flush()
   assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+})
+
+test("revert queues a post-event sync behind an in-flight sync for the observed session", async () => {
+  const world = [rec("R"), rec("C", "R", { busyAt: 100, selectedModel: { providerID: "p", modelID: "selected" } })]
+  const { port, clock, controller } = await started(world, ["C"])
+  clock.t = 300
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a1", model: { providerID: "p", modelID: "old" }, createdAt: 110, tools: [] }],
+  })
+  const first = deferred<void>()
+  const afterRevert = deferred<void>()
+  let syncCount = 0
+  port.syncImpl = () => (++syncCount === 1 ? first.promise : afterRevert.promise)
+  controller.observe("C")
+  port.emit({ kind: "execution", sessionID: "C", state: "started", at: 100 })
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "current-observed")
+
+  port.emit({ kind: "revert", sessionID: "C", state: "staged", boundaryID: "a1" })
+  port.cache.set("C", {
+    boundaryKnown: true,
+    assistants: [{ messageID: "a2", model: { providerID: "p", modelID: "new" }, createdAt: 200, tools: [] }],
+  })
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+
+  first.resolve()
+  await flush()
+  assert.deepEqual(port.log.filter((entry) => entry.startsWith("sync:")), ["sync:C", "sync:C"])
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "selected")
+
+  afterRevert.resolve()
+  await flush()
+  assert.equal(controller.snapshot().nodes.find((node) => node.id === "C")?.modelProvenance, "current-observed")
 })
 
 test("revert during initial membership read blocks messages until a post-event sync", async () => {

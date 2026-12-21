@@ -117,6 +117,8 @@ export function createController(port: ReadPort, clock: Clock): Controller {
   // Message cache sync is not abortable, so its slot is shared across generations.
   let syncBusy = false
   let syncQueued: SessionId | undefined
+  const syncRequired = new Set<SessionId>()
+  let observedSessionID: SessionId | undefined
   /** Deadline timer of the in-flight sync; cleared on stop so no timer outlives the leases. */
   let syncDeadline: unknown
   const degraded = new Set<SessionId>()
@@ -249,6 +251,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
           if (ids.has(id)) {
             pendingReverts.delete(id)
             pendingMemberRevert = true
+            if (observedSessionID === id) reserveSync(id)
           } else if (result.completeness === "complete") {
             pendingReverts.delete(id)
             messageBlocked.delete(id)
@@ -289,12 +292,15 @@ export function createController(port: ReadPort, clock: Clock): Controller {
     activeStartSeq = seq
     const gen = generation
     const startSeq = activeStartSeq
+    const scopeAtStart = membership ? new Set(memberIds) : undefined
     bounded(clock, LIMITS.requestDeadlineMs, abort.signal, (signal) => port.active(signal)).then(
       (set) => {
         if (gen !== generation) return
-        // Raw active result is intersected with the verified scope (kept whole only until known).
-        activeIds = new Set(membership ? [...set].filter((id) => memberIds.has(id)) : set)
-        activeScope = membership ? new Set(memberIds) : undefined
+        // Do not let an older active read certify IDs added to membership while it was in flight.
+        activeScope = scopeAtStart ?? (membership ? new Set(memberIds) : undefined)
+        activeIds = new Set(
+          activeScope === undefined ? set : [...set].filter((id) => activeScope!.has(id)),
+        )
         activeOk = true
         lastSuccess = clock.now()
         for (const [id, evidence] of currentStarts) {
@@ -403,6 +409,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
       return
     }
     publish()
+    if (observedSessionID === event.sessionID) reserveSync(event.sessionID)
     setTimer("debounce", LIMITS.debounceMs, fetchMembership)
   }
 
@@ -451,9 +458,11 @@ export function createController(port: ReadPort, clock: Clock): Controller {
     statusEvents.clear()
     lifecycle.clear()
     currentStarts.clear()
+    observedSessionID = undefined
     messageRevision.clear()
     messageBlocked.clear()
     syncQueued = undefined
+    syncRequired.clear()
     degraded.clear()
   }
 
@@ -520,10 +529,26 @@ export function createController(port: ReadPort, clock: Clock): Controller {
           else if (!ok) degraded.add(sessionID)
           publish()
         }
-        const next = syncQueued
-        syncQueued = undefined
+        let next: SessionId | undefined
+        for (const required of syncRequired) {
+          syncRequired.delete(required)
+          if (memberIds.has(required)) {
+            next = required
+            break
+          }
+        }
+        if (next === undefined) {
+          next = syncQueued
+          syncQueued = undefined
+        }
         if (next !== undefined && !disposed && target !== undefined && memberIds.has(next)) runSync(next)
       })
+  }
+
+  function reserveSync(sessionID: SessionId) {
+    if (!memberIds.has(sessionID)) return
+    if (syncBusy) syncRequired.add(sessionID)
+    else runSync(sessionID)
   }
 
   return {
@@ -561,6 +586,7 @@ export function createController(port: ReadPort, clock: Clock): Controller {
     },
     observe(sessionID) {
       if (disposed || target === undefined || !memberIds.has(sessionID)) return
+      observedSessionID = sessionID
       if (syncBusy) {
         syncQueued = sessionID
         return

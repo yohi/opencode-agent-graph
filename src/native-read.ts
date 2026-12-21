@@ -333,7 +333,7 @@ export function createReadPort(context: Context): ReadPort {
   const scope = createScopePort(context)
   /** Revert boundary per session learned from projected records: null = no revert. */
   const boundaries = new Map<SessionId, string | null>()
-  const boundaryRevision = new Map<SessionId, number>()
+  const boundaryRevision = new Map<SessionId, { revision: number; committedEvidenceLost: boolean }>()
   const syncRevision = new Map<SessionId, number>()
   /** Last ordered public transcript observed before a commit invalidates the cache. */
   const observedTranscripts = new Map<SessionId, OrderedTranscript>()
@@ -341,9 +341,8 @@ export function createReadPort(context: Context): ReadPort {
     SessionId,
     { boundary: CommittedBoundary | undefined; revision: number; checkpoint?: OrderedTranscript }
   >()
-  let committedEvidenceOverflow = false
   let eventRevision = 0
-  const revision = (id: SessionId) => boundaryRevision.get(id) ?? 0
+  const revision = (id: SessionId) => boundaryRevision.get(id)?.revision ?? 0
   const rememberTranscript = (id: SessionId, transcript: OrderedTranscript) => {
     observedTranscripts.delete(id)
     observedTranscripts.set(id, transcript)
@@ -386,7 +385,7 @@ export function createReadPort(context: Context): ReadPort {
     },
     messages(id) {
       const revert = boundaries.get(id)
-      if (revert === undefined || committedEvidenceOverflow) return UNKNOWN_MESSAGES
+      if (revert === undefined || boundaryRevision.get(id)?.committedEvidenceLost) return UNKNOWN_MESSAGES
       if (revision(id) > 0 && syncRevision.get(id) !== revision(id)) return UNKNOWN_MESSAGES
       try {
         const items: unknown = context.data.session.message.list(id)
@@ -434,6 +433,7 @@ export function createReadPort(context: Context): ReadPort {
         // A revert change or deletion makes the remembered boundary unconfirmed until re-read.
         if (event.kind === "structure" && event.action === "deleted") {
           boundaries.delete(event.sessionID)
+          boundaryRevision.delete(event.sessionID)
           syncRevision.delete(event.sessionID)
           committedBoundaries.delete(event.sessionID)
           observedTranscripts.delete(event.sessionID)
@@ -445,13 +445,24 @@ export function createReadPort(context: Context): ReadPort {
               : undefined
           committedBoundaries.delete(event.sessionID)
           eventRevision++
-          boundaryRevision.set(event.sessionID, revision(event.sessionID) + 1)
+          const previous = boundaryRevision.get(event.sessionID)
+          boundaryRevision.set(event.sessionID, {
+            revision: revision(event.sessionID) + 1,
+            committedEvidenceLost: event.state === "committed" ? false : (previous?.committedEvidenceLost ?? false),
+          })
           if (event.state === "committed") {
             committedBoundaries.set(event.sessionID, { boundary: committed, revision: revision(event.sessionID) })
             observedTranscripts.delete(event.sessionID)
             if (committedBoundaries.size > BOUNDARY_MEMO_LIMIT) {
-              committedEvidenceOverflow = true
-              committedBoundaries.clear()
+              const oldest = committedBoundaries.keys().next().value
+              if (oldest !== undefined) {
+                committedBoundaries.delete(oldest)
+                const previousEvidence = boundaryRevision.get(oldest)
+                boundaryRevision.set(oldest, {
+                  revision: previousEvidence?.revision ?? revision(oldest),
+                  committedEvidenceLost: true,
+                })
+              }
             }
           }
           boundaries.delete(event.sessionID)

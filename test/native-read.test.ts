@@ -760,7 +760,11 @@ test("committed revert stays unknown when bounded commit evidence is evicted", a
   const evictedID = "R0"
   let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]
   const spy = readContext({
-    get: async (input) => rawSession({ id: (input as { sessionID: string }).sessionID }),
+    get: async (input) => {
+      const record = rawSession({ id: (input as { sessionID: string }).sessionID })
+      delete record.revert
+      return record
+    },
     messages: () => transcript,
     sync: async () => {},
   })
@@ -779,6 +783,11 @@ test("committed revert stays unknown when bounded commit evidence is evicted", a
   await port.get(evictedID, new AbortController().signal)
   await port.syncMessages(evictedID)
   assert.deepEqual(port.messages(evictedID), { assistants: [], boundaryKnown: false })
+
+  const retainedID = "R1000"
+  await port.get(retainedID, new AbortController().signal)
+  await port.syncMessages(retainedID)
+  assert.deepEqual(port.messages(retainedID).assistants.map((item) => item.messageID), ["a1"])
 })
 
 test("read port messages: children pages also record revert boundaries", async () => {

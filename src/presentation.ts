@@ -82,6 +82,18 @@ function statusText(node: GraphNode): string {
   return node.currentStatus
 }
 
+function compactPrimary(row: TreeRow, agent: string, status: string, width: number, ascii: boolean): string {
+  const statusBudget = Math.min(cellWidth(status), Math.max(0, width - 3))
+  const shownStatus = truncate(status, statusBudget, ascii)
+  const labelBudget = Math.max(0, width - cellWidth(shownStatus) - 1)
+  const tree = prefix(row, ascii)
+  const treeBudget = Math.min(cellWidth(tree), Math.max(0, labelBudget - 1))
+  const shownTree = truncate(tree, treeBudget, ascii)
+  const agentBudget = Math.max(0, labelBudget - cellWidth(shownTree))
+  const shownAgent = truncate(agent, agentBudget, ascii)
+  return `${shownTree}${shownAgent} ${shownStatus}`
+}
+
 function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
   if (s < 60) return `${s}s`
@@ -119,11 +131,11 @@ export function formatRow(row: TreeRow, width: number, ascii: boolean): { primar
       : node.locationRelation === "unknown"
         ? "location unknown"
         : ""
-  const primary = truncate(
-    `${prefix(row, ascii)}${width >= 40 && relation ? `${relation} ` : ""}${agent} ${statusText(node)}`,
-    width,
-    ascii,
-  )
+  const status = statusText(node)
+  const primary =
+    width < 40
+      ? compactPrimary(row, agent, status, width, ascii)
+      : truncate(`${prefix(row, ascii)}${relation ? `${relation} ` : ""}${agent} ${status}`, width, ascii)
   if (width < 40) return { primary }
   const toolStatus = node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount} running`
   const tools = node.tools.slice(0, 3).map((t) => label(t.name, ascii))

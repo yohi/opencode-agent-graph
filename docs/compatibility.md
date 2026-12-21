@@ -122,6 +122,12 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 
 - 隔離した config / data / workspace（例: `$HOME/tmp/oc-accept/{config,data,work}`）を新規に用意し、既存の本番環境を使わない。
 - OpenCode 2.5.1 の実行ファイルを使い、版数を `--version` 相当で記録する。
+- Host と接続先サーバーを個別に識別できる証拠を保存する。実行ファイルのパスと入手元
+  （配布物・パッケージ等）、実際に使った起動コマンドと隔離 config / data の指定、
+  接続先サーバーの種類と識別子（ローカル / リモート、URL または instance ID）を記録する。
+  URL に認証情報が含まれる場合は秘密部分を除き、資格情報や token は記録しない。
+  Host またはサーバーの識別に必要な証拠を取得できない場合、AC-01 runtime は PASS にせず
+  **BLOCKED** とする。
 - モデルは承認済みの無料またはローカルのものに限定し、非機密データのみ、予算上限を決める。
 - Plugin は隔離 config にのみローカル checkout として指定する。
 
@@ -131,7 +137,7 @@ grep -nE "from ['\"]|import\(|require\(" src/*.ts src/*.tsx | grep -v "from \"\.
 2. AC-03 / AC-04: 許可済みの Root / Child / Grandchild を作り、Native の Subagents 表示と状態・モデル・経過時間を照合する。Idle と Completed を混同しない。
 3. AC-05: 再表示・再接続で loading / unknown になる。エラー誘発が未承認なら NOT_RUN のままとする。
 4. AC-06 / AC-07: 選択して Native Route に遷移する。別 Root へ切替え、他 Project の混入がないことを確認する。複数 Worktree が未承認なら NOT_RUN。
-5. AC-08: 24 / 40 columns、resize、fullscreen、閉じる操作、入力・Dialog・Composer の既存操作、unload 後の cleanup を確認する。
+5. AC-08: 24 / 40 columns、resize、fullscreen、閉じる操作、入力・Dialog・Composer の既存操作、unload 後の cleanup を確認する。Terminal を選択した状態で Graph を開き、Host がその選択を解除して保存すること、Graph を閉じて再度開いても自動復元されないこと、ユーザーが Terminal を再選択した後の状態を記録する。承認済み隔離環境でこの選択状態を確認できない場合、AC-08 runtime は **NOT_RUN** または **BLOCKED** とし、推測で PASS にしない。
 6. AC-09: Vanilla を必須とし、許可された隔離環境に既存 Plugin がある場合のみ最小の共存確認を行う。未導入なら追加せず NOT_RUN。
 7. AC-10: 追加の LLM リクエストが発生しないことを許可された観測手段で確認する。収集するのは件数と分類のみで、実データ・機密・生トレースは収集しない。
 
