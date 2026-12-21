@@ -781,6 +781,28 @@ test("committed revert accepts a normal append after truncating the transcript t
   assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a3"])
 })
 
+test("committed revert to the first message accepts an append before the first post-commit observation", async () => {
+  let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  const spy = readContext({
+    get: async () => rawRoot(),
+    messages: () => transcript,
+    sync: async () => {},
+  })
+  const port = createReadPort(spy.context)
+  port.subscribe(() => {})
+  await port.get("R", new AbortController().signal)
+  port.messages("R")
+
+  transcript = [rawAssistant("a4", 400)]
+  spy.emit({ id: "commit", type: "session.revert.committed", data: { sessionID: "R", to: "a1" } })
+  await port.get("R", new AbortController().signal)
+  await port.syncMessages("R")
+  assert.deepEqual(port.messages("R").assistants.map((item) => item.messageID), ["a4"])
+
+  transcript = [rawAssistant("a1", 100), rawAssistant("a2", 200), rawAssistant("a3", 300)]
+  assert.deepEqual(port.messages("R"), { assistants: [], boundaryKnown: false })
+})
+
 test("committed revert stays unknown when bounded commit evidence is evicted", async () => {
   const evictedID = "R0"
   let transcript: unknown = [rawAssistant("a1", 100), rawAssistant("a2", 200)]

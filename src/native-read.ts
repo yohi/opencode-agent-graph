@@ -221,9 +221,9 @@ function matchesCommittedAppend(
   baseline: OrderedTranscript | undefined,
   boundary: CommittedBoundary,
 ): boolean {
-  if (!baseline?.beginningKnown || !transcript.beginningKnown || boundary.first) return false
+  if (!baseline?.beginningKnown || !transcript.beginningKnown) return false
   const boundaryIndex = baseline.ids.indexOf(boundary.messageID)
-  if (boundaryIndex <= 0) return false
+  if (boundaryIndex < 0) return false
   const prefix = baseline.ids.slice(0, boundaryIndex)
   if (transcript.ids.length <= prefix.length || !prefix.every((id, index) => transcript.ids[index] === id)) return false
   return baseline.ids.slice(boundaryIndex).every((id) => !transcript.ids.includes(id))
