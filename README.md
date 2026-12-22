@@ -36,6 +36,8 @@ Escape, and resizing.
   graph (DAG).
 - Shows parent-to-child generations horizontally in wide panels and keeps a
   compact vertical tree at narrower widths.
+- Wide graph rows retain each agent's state, model provenance, and location
+  relation; selected details distinguish same, different, and unknown locations.
 - Shows the selected agent's model, status, elapsed time, parent, and observed
   Tool information when available.
 - Distinguishes observed activity from unknown or stale data.

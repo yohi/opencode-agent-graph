@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from
 import type { Plugin } from "@opencode/plugin/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { Controller } from "./controller.ts"
-import { formatDetails, formatGraphRow, formatRow } from "./presentation.ts"
+import { formatDetails, formatGraphRow, formatParentLabel, formatRow } from "./presentation.ts"
 import {
   PANEL_NAME,
   captureNavigation,
@@ -204,11 +204,20 @@ export function AgentGraphPanel(props: {
         <For each={rows()}>
           {(row, index) => {
             const isSelected = () => row.id === selected()
+            const parent = () =>
+              row.node.parentID === undefined ? undefined : rows().find((candidate) => candidate.id === row.node.parentID)
+            const parentName = () => {
+              const p = parent()
+              return p === undefined ? undefined : formatParentLabel(p, rows(), props.ascii)
+            }
             // panelLayout owns the width tiers; rowWidth is passed unchanged to formatRow.
-            const text = () =>
-              layout().mode === "graph"
-                ? { primary: formatGraphRow(row, layout().rowWidth, maxDepth(), props.ascii) }
-                : formatRow(row, layout().rowWidth, props.ascii)
+            const text = () => {
+              if (layout().mode !== "graph") return formatRow(row, layout().rowWidth, props.ascii)
+              return (
+                formatGraphRow(row, layout().rowWidth, maxDepth(), props.ascii, parent(), parentName()) ??
+                formatRow(row, layout().rowWidth, props.ascii)
+              )
+            }
             return (
               <box
                 id={rowID(index())}
@@ -227,7 +236,7 @@ export function AgentGraphPanel(props: {
                   <text fg={theme().text.muted} wrapMode="none" truncate>
                     Selected Agent
                   </text>
-                  <For each={formatDetails(row.node, layout().rowWidth, props.ascii)}>
+                  <For each={formatDetails(row.node, layout().rowWidth, props.ascii, parentName())}>
                     {(line) => (
                       <text fg={theme().text.base} wrapMode="none" truncate>
                         {line}

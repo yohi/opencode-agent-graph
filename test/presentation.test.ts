@@ -1,6 +1,14 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { canHandlePanelKey, cellWidth, formatDetails, formatGraphRow, formatRow, sanitizeLabel } from "../src/presentation.ts"
+import {
+  canHandlePanelKey,
+  cellWidth,
+  formatDetails,
+  formatGraphRow,
+  formatParentLabel,
+  formatRow,
+  sanitizeLabel,
+} from "../src/presentation.ts"
 import type { GraphNode, TreeRow } from "../src/types.ts"
 
 function mk(extra: Partial<GraphNode> = {}, depth = 0, isLast = true, anc: boolean[] = []): TreeRow {
@@ -233,11 +241,13 @@ test("formatDetails shows selected agent evidence, unknowns, and bounded sanitiz
     }).node,
     32,
     false,
+    "Coordinator",
   )
   assert.ok(details[0]?.includes("build"))
   assert.ok(details.some((line) => line.includes("running")))
   assert.ok(details.some((line) => line.includes("openai/gpt-6")))
-  assert.ok(details.some((line) => line.includes("parent-1")))
+  assert.ok(details.some((line) => line.includes("Parent: Coordinator")))
+  assert.ok(details.every((line) => !line.includes("parent-1")))
   assert.ok(details.some((line) => line.includes("read_file")))
   assert.ok(details.every((line) => !line.includes("\u202e") && cellWidth(line) <= 32))
 
@@ -246,16 +256,213 @@ test("formatDetails shows selected agent evidence, unknowns, and bounded sanitiz
   assert.ok(unknown.some((line) => line.includes("tools: ?")))
 })
 
+test("formatGraphRow preserves evidence and displays only verified parent-child links", () => {
+  const root = mk(
+    {
+      id: "root-id",
+      agent: "Coordinator",
+      selectedModel: { providerID: "openai", modelID: "root-model" },
+      modelProvenance: "selected",
+      currentStatus: "idle",
+    },
+  )
+  const left = mk(
+    {
+      id: "left-id",
+      parentID: "root-id",
+      agent: "worker",
+      observedModel: { providerID: "anthropic", modelID: "model-a" },
+      modelProvenance: "current-observed",
+      currentStatus: "running",
+    },
+    1,
+    false,
+    [false],
+  )
+  const right = mk(
+    {
+      id: "right-id",
+      parentID: "root-id",
+      agent: "worker",
+      selectedModel: { providerID: "google", modelID: "model-b" },
+      modelProvenance: "selected",
+      currentStatus: "unknown",
+    },
+    1,
+    true,
+    [false],
+  )
+  const grandchild = mk(
+    {
+      id: "grandchild-id",
+      parentID: "left-id",
+      agent: "grandchild",
+      modelProvenance: "unknown",
+      currentStatus: "idle",
+    },
+    2,
+    true,
+    [false, false],
+  )
+  const otherGrandchild = mk(
+    {
+      id: "other-grandchild-id",
+      parentID: "right-id",
+      agent: "grandchild",
+      modelProvenance: "unknown",
+      currentStatus: "running",
+    },
+    2,
+    true,
+    [true, false],
+  )
+  const parentRows = [left, right]
+  const leftParentLabel = formatParentLabel(left, parentRows, false)
+  const rightParentLabel = formatParentLabel(right, parentRows, false)
+  assert.equal(leftParentLabel, "worker (1)")
+  assert.equal(rightParentLabel, "worker (2)")
+  const graph = (row: TreeRow, parent?: TreeRow, ascii = false, parentLabel?: string) =>
+    (formatGraphRow as unknown as (...args: unknown[]) => { primary: string; detail?: string })(
+      row,
+      100,
+      2,
+      ascii,
+      parent,
+      parentLabel,
+    )
+
+  const rootView = graph(root)
+  const leftView = graph(left, root)
+  const rightView = graph(right, root)
+  const grandchildView = graph(grandchild, left, false, leftParentLabel)
+  const otherGrandchildView = graph(otherGrandchild, right, false, rightParentLabel)
+  assert.match(rootView.primary, /Coordinator.*idle/)
+  assert.match(rootView.detail ?? "", /selected.*openai\/root-model/)
+  assert.match(leftView.primary, /Coordinator.*worker.*running/)
+  assert.match(leftView.detail ?? "", /current.*anthropic\/model-a/)
+  assert.match(rightView.primary, /Coordinator.*worker.*unknown/)
+  assert.match(rightView.detail ?? "", /selected.*google\/model-b/)
+  assert.match(grandchildView.primary, /worker \(1\).*grandchild.*idle/)
+  assert.match(grandchildView.detail ?? "", /unknown.*model \?/)
+  assert.match(otherGrandchildView.primary, /worker \(2\).*grandchild.*running/)
+  assert.match(otherGrandchildView.detail ?? "", /unknown.*model \?/)
+  assert.ok(
+    formatDetails(grandchild.node, 100, false, leftParentLabel).some((line) => line.includes("Parent: worker (1)")),
+  )
+  assert.ok(
+    formatDetails(otherGrandchild.node, 100, false, rightParentLabel).some((line) => line.includes("Parent: worker (2)")),
+  )
+  for (const view of [rootView, leftView, rightView, grandchildView, otherGrandchildView]) {
+    assert.ok(cellWidth(view.primary) <= 100)
+    assert.ok(view.detail === undefined || cellWidth(view.detail) <= 100)
+    assert.ok(!view.primary.includes("root-id") && !view.primary.includes("left-id"))
+  }
+  assert.equal(graph(left, right), undefined)
+  const ascii = graph(left, root, true)
+  assert.match(ascii.primary, /Coordinator.*worker.*running/)
+  assert.match(ascii.detail ?? "", /current.*anthropic\/model-a/)
+  assert.ok(!/[^\x20-\x7e]/.test(ascii.primary + (ascii.detail ?? "")))
+})
+
 test("formatGraphRow lays generations out horizontally without exceeding panel width", () => {
-  const row = mk({ agent: "child", currentStatus: "running" }, 2)
-  const unicode = formatGraphRow(row, 80, 2, false)
-  const ascii = formatGraphRow(row, 40, 2, true)
-  assert.match(unicode, /^ {48}→ child/)
-  assert.match(ascii, /^ {12}-> child/)
-  assert.ok(cellWidth(unicode) <= 80)
-  assert.ok(cellWidth(ascii) <= 40)
-  const deep = formatGraphRow(mk({ agent: "grandchild" }, 16), 80, 16, false)
-  assert.match(deep, /grandchild/)
-  assert.match(deep, /running/)
-  assert.ok(cellWidth(deep) <= 80)
+  const parent = mk({ id: "parent", agent: "parent-agent" })
+  const row = mk({ id: "child", parentID: "parent", agent: "child", currentStatus: "running" }, 2)
+  const unicode = formatGraphRow(row, 80, 2, false, parent)!
+  const ascii = formatGraphRow(row, 80, 2, true, parent)!
+  assert.match(unicode.primary, /^ {36}└─ parent-agent → child/)
+  assert.match(ascii.primary, /^ {36}`-- parent-agent -> child/)
+  assert.ok(cellWidth(unicode.primary) <= 80)
+  assert.ok(cellWidth(ascii.primary) <= 80)
+  const deepParent = mk({ id: "depth-15", agent: "parent" }, 15)
+  const deep = formatGraphRow(
+    mk({ id: "depth-16", parentID: "depth-15", agent: "grandchild" }, 16),
+    80,
+    16,
+    false,
+    deepParent,
+  )!
+  assert.match(deep.primary, /grandchild/)
+  assert.match(deep.primary, /running/)
+  assert.ok(cellWidth(deep.primary) <= 80)
+  assert.ok(deep.detail === undefined || cellWidth(deep.detail) <= 80)
+})
+
+test("wide graph truncates long labels safely and falls back when an edge label cannot fit", () => {
+  const parent = mk({ id: "parent", agent: "親エージェント" })
+  const child = mk(
+    {
+      id: "child",
+      parentID: "parent",
+      agent: "子Agentの非常に長い名称".repeat(4),
+      observedModel: { providerID: "provider", modelID: "model-id" },
+      modelProvenance: "last-observed",
+      locationRelation: "unknown",
+    },
+    1,
+  )
+  for (const width of [80, 120]) {
+    const view = formatGraphRow(child, width, 1, false, parent)
+    assert.ok(view)
+    assert.ok(cellWidth(view.primary) <= width)
+    assert.ok(view.detail !== undefined && cellWidth(view.detail) <= width)
+    assert.match(view.detail ?? "", /unknown.*last.*provider\/model-id/)
+  }
+  assert.equal(
+    formatGraphRow(child, 80, 1, true, mk({ id: "parent", agent: "parent-name-that-cannot-fit-".repeat(4) })),
+    undefined,
+  )
+})
+
+test("selected details preserve same, different, and unknown location without exposing paths", () => {
+  const details = (relation: GraphNode["locationRelation"]) =>
+    formatDetails(mk({ locationRelation: relation }).node, 80, false).join("\n")
+  const same = details("same-directory")
+  const different = details("different-directory")
+  const unknown = details("unknown")
+  assert.match(same, /Location: same directory/)
+  assert.match(different, /Location: different directory/)
+  assert.match(unknown, /Location: unknown/)
+  assert.equal(new Set([same, different, unknown]).size, 3)
+  for (const value of [same, different, unknown]) {
+    assert.doesNotMatch(value, /\/home\/|\/workspace\/|loc-[a-f0-9]{16}/)
+  }
+})
+
+test("location relation survives compact and graph width transitions", () => {
+  const row = mk({
+    id: "child",
+    parentID: "root",
+    agent: "worker",
+    currentStatus: "running",
+    locationRelation: "different-directory",
+  }, 1)
+  const unknown = mk({
+    id: "child",
+    parentID: "root",
+    agent: "worker",
+    currentStatus: "running",
+    locationRelation: "unknown",
+  }, 1)
+  const root = mk({ id: "root", agent: "root", locationRelation: "same-directory" })
+  assert.ok(formatRow(root, 24, false).primary.includes("="))
+  const graph = (target: TreeRow) =>
+    (formatGraphRow as unknown as (...args: unknown[]) => { primary: string; detail?: string })(
+      target,
+      80,
+      2,
+      false,
+      root,
+    )
+  for (const width of [24, 39, 40, 79]) {
+    const marker = width < 40 ? "≠" : "cross-location"
+    assert.ok(formatRow(row, width, false).primary.includes(marker), `cross-location missing at ${width}`)
+    assert.ok(
+      formatRow(unknown, width, false).primary.includes(width < 40 ? "?" : "location unknown"),
+      `unknown location missing at ${width}`,
+    )
+  }
+  for (const target of [row, unknown]) {
+    const rendered = graph(target)
+    assert.match(`${rendered.primary}\n${rendered.detail ?? ""}`, /cross-location|location unknown/)
+  }
 })

@@ -35,6 +35,7 @@ Session を開いて `/agent-graph` を実行するか、command palette から
 - 既存の Sidebar を置き換えず、Running / Idle / Unknown の概要を追加します。
 - 明示された Session の親子関係を表示します。Task の依存関係を示す DAG ではありません。
 - 広い Panel では親から子の世代を横方向に並べ、狭い場合はコンパクトな縦 Tree にします。
+- 広い Graph でも各 Agent の状態、Model の取得根拠、Location の関係を保持し、選択詳細では同一・異なる・不明を区別します。
 - 選択中の Agent について、取得できた Model、状態、経過時間、親、Tool 情報を表示します。
 - 観測した稼働状態と、Unknown または stale な状態を区別します。
 - Herdr、Justice、Freedom、tui-compact への依存はありません。

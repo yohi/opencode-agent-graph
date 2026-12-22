@@ -101,9 +101,11 @@ test("moveSelection clamps at ends and rejects vanished/empty", () => {
 
 test("graphIndent advances by depth while keeping every node inside the panel width", () => {
   assert.equal(graphIndent(0, 80, 2), 0)
-  assert.equal(graphIndent(1, 80, 2), 24)
-  assert.equal(graphIndent(2, 80, 2), 48)
-  assert.equal(graphIndent(16, 80, 16), 48)
+  assert.equal(graphIndent(1, 80, 2), 18)
+  assert.equal(graphIndent(2, 80, 2), 36)
+  assert.equal(graphIndent(16, 80, 16), 32)
+  assert.ok(80 - graphIndent(2, 80, 2) - 3 >= 40)
+  assert.ok(80 - graphIndent(16, 80, 16) - 3 >= 40)
   assert.equal(graphIndent(16, 24, 16), 0)
   assert.equal(graphIndent(1, 0, 1), 0)
 })
