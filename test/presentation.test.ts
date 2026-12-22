@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { canHandlePanelKey, cellWidth, formatRow, sanitizeLabel } from "../src/presentation.ts"
+import { canHandlePanelKey, cellWidth, formatDetails, formatGraphRow, formatRow, sanitizeLabel } from "../src/presentation.ts"
 import type { GraphNode, TreeRow } from "../src/types.ts"
 
 function mk(extra: Partial<GraphNode> = {}, depth = 0, isLast = true, anc: boolean[] = []): TreeRow {
@@ -217,4 +217,45 @@ test("ascii connectors have equal width per level", () => {
 test("empty-after-sanitize agent falls back to placeholder", () => {
   assert.ok(formatRow(mk({ agent: "\x1b[31m\u202e" }), 60, false).primary.includes("agent"))
   assert.ok(formatRow(mk({ agent: "" }), 30, true).primary.includes("agent"))
+})
+
+test("formatDetails shows selected agent evidence, unknowns, and bounded sanitized lines", () => {
+  const details = formatDetails(
+    mk({
+      agent: "build\x1b[31m\u202e",
+      selectedModel: { providerID: "openai", modelID: "gpt-6" },
+      modelProvenance: "selected",
+      currentStatus: "running",
+      elapsedMs: 12_000,
+      parentID: "parent-1",
+      runningToolCount: 2,
+      tools: [{ id: "t1", name: "read_file", state: "running" }],
+    }).node,
+    32,
+    false,
+  )
+  assert.ok(details[0]?.includes("build"))
+  assert.ok(details.some((line) => line.includes("running")))
+  assert.ok(details.some((line) => line.includes("openai/gpt-6")))
+  assert.ok(details.some((line) => line.includes("parent-1")))
+  assert.ok(details.some((line) => line.includes("read_file")))
+  assert.ok(details.every((line) => !line.includes("\u202e") && cellWidth(line) <= 32))
+
+  const unknown = formatDetails(mk({ agent: "review" }).node, 24, true)
+  assert.ok(unknown.some((line) => line.includes("model ?")))
+  assert.ok(unknown.some((line) => line.includes("tools: ?")))
+})
+
+test("formatGraphRow lays generations out horizontally without exceeding panel width", () => {
+  const row = mk({ agent: "child", currentStatus: "running" }, 2)
+  const unicode = formatGraphRow(row, 80, 2, false)
+  const ascii = formatGraphRow(row, 40, 2, true)
+  assert.match(unicode, /^ {48}→ child/)
+  assert.match(ascii, /^ {12}-> child/)
+  assert.ok(cellWidth(unicode) <= 80)
+  assert.ok(cellWidth(ascii) <= 40)
+  const deep = formatGraphRow(mk({ agent: "grandchild" }, 16), 80, 16, false)
+  assert.match(deep, /grandchild/)
+  assert.match(deep, /running/)
+  assert.ok(cellWidth(deep) <= 80)
 })

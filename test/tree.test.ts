@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { flattenTree, summarize, resolveSelection, moveSelection } from "../src/tree.ts"
+import { flattenTree, summarize, resolveSelection, moveSelection, graphIndent, moveSelectionHorizontal } from "../src/tree.ts"
 import type { GraphNode, GraphSnapshot, Status } from "../src/types.ts"
 
 function node(id: string, parentID?: string, extra: Partial<GraphNode> = {}): GraphNode {
@@ -97,4 +97,25 @@ test("moveSelection clamps at ends and rejects vanished/empty", () => {
   assert.equal(moveSelection(rows3, "gone", 1), undefined)
   assert.equal(moveSelection(rows3, undefined, 1), undefined)
   assert.equal(moveSelection([], "A", 1), undefined)
+})
+
+test("graphIndent advances by depth while keeping every node inside the panel width", () => {
+  assert.equal(graphIndent(0, 80, 2), 0)
+  assert.equal(graphIndent(1, 80, 2), 24)
+  assert.equal(graphIndent(2, 80, 2), 48)
+  assert.equal(graphIndent(16, 80, 16), 48)
+  assert.equal(graphIndent(16, 24, 16), 0)
+  assert.equal(graphIndent(1, 0, 1), 0)
+})
+
+test("moveSelectionHorizontal chooses the nearest node in the adjacent generation", () => {
+  const rows = flattenTree(
+    snap([node("R"), node("A", "R"), node("G", "A"), node("B", "R"), node("H", "B")]),
+  )
+  assert.equal(moveSelectionHorizontal(rows, "R", 1), "A")
+  assert.equal(moveSelectionHorizontal(rows, "G", -1), "A")
+  assert.equal(moveSelectionHorizontal(rows, "B", 1), "H")
+  assert.equal(moveSelectionHorizontal(rows, "R", -1), undefined)
+  assert.equal(moveSelectionHorizontal(rows, "missing", 1), undefined)
+  assert.equal(moveSelectionHorizontal([], "R", 1), undefined)
 })

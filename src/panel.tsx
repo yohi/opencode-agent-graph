@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from
 import type { Plugin } from "@opencode/plugin/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { Controller } from "./controller.ts"
-import { formatRow } from "./presentation.ts"
+import { formatDetails, formatGraphRow, formatRow } from "./presentation.ts"
 import {
   PANEL_NAME,
   captureNavigation,
@@ -16,7 +16,7 @@ import {
   settleNavigation,
   summaryLines,
 } from "./registration.ts"
-import { flattenTree, moveSelection, resolveSelection } from "./tree.ts"
+import { flattenTree, moveSelection, moveSelectionHorizontal, resolveSelection } from "./tree.ts"
 import type { GraphSnapshot, SessionId } from "./types.ts"
 
 type Context = Plugin.Context
@@ -73,6 +73,7 @@ export function AgentGraphPanel(props: {
   const rows = createMemo(() => flattenTree(snapshot()))
   const layout = createMemo(() => panelLayout(props.input.width))
   const [selected, setSelected] = createSignal<SessionId | undefined>()
+  const maxDepth = createMemo(() => rows().reduce((depth, row) => Math.max(depth, row.depth), 0))
   const [notice, setNotice] = createSignal<string | undefined>()
   const [target, setTarget] = createSignal<ScrollBoxRenderable | undefined>()
   let navigating = false
@@ -154,6 +155,24 @@ export function AgentGraphPanel(props: {
       // Not interactive (summary width / unfocused) => run returns false and the Host keeps the key.
       { title: "Agent Graph: previous", group: "Agent Graph", bind: "up", run: panelKeyRun(interactive, () => move(-1)) },
       { title: "Agent Graph: next", group: "Agent Graph", bind: "down", run: panelKeyRun(interactive, () => move(1)) },
+      {
+        title: "Agent Graph: parent",
+        group: "Agent Graph",
+        bind: "left",
+        run: panelKeyRun(interactive, () => {
+          const next = moveSelectionHorizontal(rows(), selected(), -1)
+          if (next !== undefined) setSelected(next)
+        }),
+      },
+      {
+        title: "Agent Graph: child",
+        group: "Agent Graph",
+        bind: "right",
+        run: panelKeyRun(interactive, () => {
+          const next = moveSelectionHorizontal(rows(), selected(), 1)
+          if (next !== undefined) setSelected(next)
+        }),
+      },
       { title: "Agent Graph: open session", group: "Agent Graph", bind: "return", run: panelKeyRun(interactive, enter) },
       { title: "Agent Graph: toggle fullscreen", group: "Agent Graph", bind: "f", run: panelKeyRun(keysEnabled, fullscreen) },
     ],
@@ -161,12 +180,18 @@ export function AgentGraphPanel(props: {
 
   const theme = () => props.context.theme
   const sep = props.ascii ? " | " : " \u00b7 "
-  const hint = props.ascii ? "Up/Down select | Enter session | f full" : `\u2191\u2193 select${sep}Enter session${sep}f full`
+  const hint = props.ascii
+    ? "Arrows select | Enter session | f full"
+    : `\u2191\u2193/\u2190\u2192 select${sep}Enter session${sep}f full`
 
   return (
     <scrollbox ref={setTarget} focused={props.input.focused} flexGrow={1} scrollY stickyScroll={false}>
       <text fg={theme().text.base} wrapMode="none" truncate>
-        {layout().mode === "summary" ? "Agent Graph" : "Agent Graph / Session Tree"}
+        {layout().mode === "summary"
+          ? "Agent Graph"
+          : layout().mode === "graph"
+            ? "Agent Graph / Wide"
+            : "Agent Graph / Session Tree"}
       </text>
       <For each={summaryLines(snapshot(), props.ascii)}>
         {(line) => (
@@ -180,7 +205,10 @@ export function AgentGraphPanel(props: {
           {(row, index) => {
             const isSelected = () => row.id === selected()
             // panelLayout owns the width tiers; rowWidth is passed unchanged to formatRow.
-            const text = () => formatRow(row, layout().rowWidth, props.ascii)
+            const text = () =>
+              layout().mode === "graph"
+                ? { primary: formatGraphRow(row, layout().rowWidth, maxDepth(), props.ascii) }
+                : formatRow(row, layout().rowWidth, props.ascii)
             return (
               <box
                 id={rowID(index())}
@@ -194,6 +222,18 @@ export function AgentGraphPanel(props: {
                   <text fg={theme().text.muted} wrapMode="none" truncate>
                     {text().detail ?? ""}
                   </text>
+                </Show>
+                <Show when={isSelected()}>
+                  <text fg={theme().text.muted} wrapMode="none" truncate>
+                    Selected Agent
+                  </text>
+                  <For each={formatDetails(row.node, layout().rowWidth, props.ascii)}>
+                    {(line) => (
+                      <text fg={theme().text.base} wrapMode="none" truncate>
+                        {line}
+                      </text>
+                    )}
+                  </For>
                 </Show>
               </box>
             )

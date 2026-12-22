@@ -21,7 +21,9 @@ installation as an OpenCode 2.5.1 TUI plugin, following the
 The plugin ID is `opencode-agent-graph`; its package entry is `./tui`.
 
 Open a session and run `/agent-graph`, or choose **Agent Graph: open session
-tree** from the command palette. The Native Panel displays the session tree.
+tree** from the command palette. The Native Panel shows the session graph,
+with a wide, generation-oriented layout when space allows and a compact tree
+at narrower widths. The selected agent's details are shown below the graph.
 With the panel focused, use the arrow keys to select a session, `Enter` to
 navigate to it, and `f` to toggle fullscreen. Host controls handle closing,
 Escape, and resizing.
@@ -32,6 +34,10 @@ Escape, and resizing.
   replacing existing Sidebar content.
 - Shows explicit session-parent relationships; this is not a task dependency
   graph (DAG).
+- Shows parent-to-child generations horizontally in wide panels and keeps a
+  compact vertical tree at narrower widths.
+- Shows the selected agent's model, status, elapsed time, parent, and observed
+  Tool information when available.
 - Distinguishes observed activity from unknown or stale data.
 - Has no required Herdr, Justice, Freedom, or tui-compact dependency.
 

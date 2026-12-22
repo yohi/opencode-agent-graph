@@ -1,4 +1,5 @@
 import type { GraphNode, TreeRow } from "./types.ts"
+import { graphIndent } from "./tree.ts"
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[@-Z\\-_]|[ -/]+[0-~])/g
@@ -120,6 +121,27 @@ function modelText(node: GraphNode, ascii: boolean): string {
   return `[${tag}] ${label(ref.providerID, ascii)}/${label(ref.modelID, ascii)}`
 }
 
+export function formatDetails(node: GraphNode, width: number, ascii: boolean): string[] {
+  const agent = label(node.agent ?? "", ascii) || "agent"
+  const separator = ascii ? " | " : " \u00b7 "
+  const toolNames = node.tools
+    .slice(0, 3)
+    .map((tool) => {
+      const name = label(tool.name, ascii)
+      return name ? `${name} (${tool.state})` : ""
+    })
+    .filter(Boolean)
+  const tools = node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount} running`
+  const lines = [
+    `Agent: ${agent}${separator}${statusText(node)}`,
+    `Model: ${modelText(node, ascii)}`,
+    `Parent: ${node.parentID === undefined ? "root" : label(node.parentID, ascii)}`,
+    `Elapsed: ${node.elapsedMs === undefined ? "unknown" : elapsed(node.elapsedMs)}`,
+    `${tools}${toolNames.length === 0 ? "" : ` | ${toolNames.join(",")}`}`,
+  ]
+  return lines.map((line) => truncate(line, Math.max(0, Math.floor(width)), ascii))
+}
+
 export function formatRow(row: TreeRow, width: number, ascii: boolean): { primary: string; detail?: string } {
   const node = row.node
   const agent = label(node.agent ?? "", ascii) || "agent"
@@ -152,4 +174,15 @@ export function formatRow(row: TreeRow, width: number, ascii: boolean): { primar
   const shownContext = truncate(context.join(separator), contextBudget, ascii)
   const detail = shownContext ? `${toolSection}${separator}${shownContext}` : toolSection
   return { primary, detail: truncate(detail, width, ascii) }
+}
+
+export function formatGraphRow(row: TreeRow, width: number, maxDepth: number, ascii: boolean): string {
+  const panelWidth = Math.max(0, Math.floor(width))
+  const offset = graphIndent(row.depth, panelWidth, maxDepth)
+  const connector = row.depth === 0 ? (ascii ? "* " : "\u25cf ") : ascii ? "-> " : "\u2192 "
+  const connectorWidth = cellWidth(connector)
+  const contentWidth = Math.max(0, panelWidth - offset - connectorWidth)
+  const flat = { ...row, depth: 0, ancestorContinues: [] }
+  const content = formatRow(flat, contentWidth, ascii).primary
+  return `${" ".repeat(offset)}${connector}${content}`
 }

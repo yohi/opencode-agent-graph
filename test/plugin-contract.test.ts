@@ -480,6 +480,8 @@ test("panelLayout: one owner for host-width tiers, rowWidth matches formatRow ti
   assert.equal(panelLayout(24).mode, "compact")
   assert.equal(panelLayout(39).mode, "compact")
   assert.equal(panelLayout(40).mode, "full")
+  assert.equal(panelLayout(79).mode, "full")
+  assert.equal(panelLayout(80).mode, "graph")
   assert.equal(panelLayout(Number.NaN).mode, "summary")
   assert.equal(panelLayout(-5).rowWidth, 0)
   const r: TreeRow = { ...row("a"), node: { ...node("a"), agent: "build", currentStatus: "running" } }

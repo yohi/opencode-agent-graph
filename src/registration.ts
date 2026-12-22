@@ -49,15 +49,16 @@ export function asciiOption(options: unknown): boolean {
 }
 
 /**
- * Single owner of the host-width tiers (spec §3.2): under 24 summary only, under 40 agent + status,
- * 40+ with detail line. `rowWidth` is the width handed to `formatRow`; it equals the host width so
- * formatRow's own 24/40 thresholds select exactly the same tier (no second padding subtraction).
- * Selection is therefore shown by highlight, not by an extra marker column.
+ * Single owner of host-width tiers: under 24 summary only, under 40 compact,
+ * 40–79 detailed tree, and 80+ generation-oriented graph. `rowWidth` is the
+ * available host width; graph rows reserve their own connector/indent space.
+ * Selection is shown by highlight rather than a separate marker column.
  */
-export function panelLayout(width: number): { mode: "summary" | "compact" | "full"; rowWidth: number } {
+export function panelLayout(width: number): { mode: "summary" | "compact" | "full" | "graph"; rowWidth: number } {
   const rowWidth = Number.isFinite(width) ? Math.max(0, Math.floor(width)) : 0
   if (rowWidth < 24) return { mode: "summary", rowWidth }
   if (rowWidth < 40) return { mode: "compact", rowWidth }
+  if (rowWidth >= 80) return { mode: "graph", rowWidth }
   return { mode: "full", rowWidth }
 }
 
