@@ -331,6 +331,27 @@ test("open command descriptor: id/slash/palette, disabled on home, enabled on se
   assert.equal(command.enabled(), true)
 })
 
+test("open command stays reachable under palette and slash modes, only on a session route", () => {
+  // Mirrors the OpenCode 2.5.1 rule: KeymapLayer.mode limits a layer to one input mode, "global"
+  // opts out, and omitting it means "base". The palette pushes "modal", completion "autocomplete".
+  const host = fakeHost("2.5.1", { type: "session", sessionID: "s1" })
+  registerPlugin(host.context as never, { createController: () => fakeController().controller, ...views })
+  const layer = host.layers[0]!()
+  const reachable = (hostMode: string): string[] => {
+    if (layer.mode !== "global" && (layer.mode ?? "base") !== hostMode) return []
+    if (!layer.enabled()) return []
+    return layer.commands.filter((c: AnyObj) => c.enabled()).map((c: AnyObj) => c.id)
+  }
+  for (const mode of ["base", "modal", "autocomplete"]) {
+    host.state.route = { type: "session", sessionID: "s1" }
+    assert.deepEqual(reachable(mode), [OPEN_COMMAND_ID], mode)
+    for (const route of [{ type: "home" }, { type: "plugin", id: "x", name: "y" }, { type: "session", sessionID: "" }]) {
+      host.state.route = route
+      assert.deepEqual(reachable(mode), [], `${mode} ${JSON.stringify(route)}`)
+    }
+  }
+})
+
 test("open command run re-checks the route and opens own panel as panel presentation", async () => {
   const route = { current: { type: "home" } as AnyObj }
   const opened: AnyObj[] = []

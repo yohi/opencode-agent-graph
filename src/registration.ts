@@ -333,7 +333,8 @@ export function registerPlugin(context: Context, deps: RegisterDeps): (() => voi
       openPanel: (name, options) => ui.panel.open(name, options),
       toast: (options) => ui.toast.show(options),
     })
-    context.keymap.layer(() => ({ enabled: () => active, commands: [command] }))
+    // Without "global" the layer is base-mode only, which hides the command from the palette and slash completion.
+    context.keymap.layer(() => ({ mode: "global", enabled: () => active, commands: [command] }))
   } catch {
     // Fail closed: never leave a partial registration behind.
     cleanup()
