@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/yohi/opencode-agent-graph/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **tui:** register agent graph commands in global keymap mode ([cde327c](https://github.com/yohi/opencode-agent-graph/commit/cde327c4457f9f3374933cf3dff529a709293f45))
+* **tui:** register agent graph commands in global keymap mode ([5de3e5b](https://github.com/yohi/opencode-agent-graph/commit/5de3e5b20f1422fc1a6e30bc2974aae121bc423c))
+
 ## [0.2.0](https://github.com/yohi/opencode-agent-graph/compare/v0.1.1...v0.2.0) (2026-12-21)
 
 
