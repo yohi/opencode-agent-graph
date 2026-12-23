@@ -171,14 +171,17 @@ function statusSymbol(node: GraphNode, ascii: boolean): string {
   return "?"
 }
 
-/** Recorded-only supplements; the full evidence stays in the details region. */
+/**
+ * Supplements below the model; the full evidence stays in the details region. The tool state is
+ * always stated, so unknown is never read as a confirmed zero.
+ */
 function extraParts(node: GraphNode, width: number): string[] {
   const parts: string[] = []
   if (node.locationRelation === "different-directory") parts.push("cross-location")
   if (node.locationRelation === "unknown")
     parts.push(cellWidth("location unknown") <= width ? "location unknown" : "location ?")
   if (node.elapsedMs !== undefined) parts.push(elapsed(node.elapsedMs))
-  if (node.runningToolCount !== undefined && node.runningToolCount > 0) parts.push(`tools: ${node.runningToolCount}`)
+  parts.push(node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount}`)
   return parts
 }
 

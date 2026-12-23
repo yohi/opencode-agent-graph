@@ -265,9 +265,12 @@ test("long, wide and hostile labels stay bounded, sanitized and distinguishable"
   }
 })
 
-test("supplementary evidence appears only when recorded", () => {
+test("supplementary evidence appears only when recorded, apart from the explicit tool state", () => {
   const bare = planGraph(rowsOf([node("root")]), 100, false)!
-  assert.ok(!bare.nodes[0]!.lines.some((l) => l.kind === "extra"))
+  assert.deepEqual(
+    bare.nodes[0]!.lines.filter((l) => l.kind === "extra").map((l) => l.text),
+    ["tools: ?"],
+  )
   const full = planGraph(
     rowsOf([node("root", undefined, { locationRelation: "different-directory", elapsedMs: 65_000, runningToolCount: 2 })]),
     100,
@@ -329,5 +332,34 @@ test("node model: a long name keeps both ends and wide columns use spare panel w
   for (const [width, ascii] of [[160, false], [40, false], [24, false], [24, true]] as const) {
     const line = modelLine(planGraph(rows, width, ascii)!, "root")
     assert.match(line, ascii ? /^sel: us.*\.\.\..*v1:0$/ : /^sel: us.*\u2026.*v1:0$/, `${width}: ${line}`)
+  }
+})
+
+test("node tool state: unknown, confirmed zero and running stay distinct beside long model names", () => {
+  const long = {
+    modelProvenance: "selected" as const,
+    selectedModel: { providerID: "provider", modelID: "extremely-long-model-identifier-".repeat(4) },
+  }
+  const rows = rowsOf([
+    node("root", undefined, long),
+    node("zero", "root", { ...long, runningToolCount: 0, locationRelation: "unknown" }),
+    node("busy", "root", { ...long, runningToolCount: 3, locationRelation: "different-directory", elapsedMs: 65_000 }),
+  ])
+  for (const width of [40, 80]) {
+    for (const ascii of [false, true]) {
+      const plan = planGraph(rows, width, ascii)!
+      const extras = (id: string) =>
+        byID(plan, id)
+          .lines.filter((l) => l.kind === "extra")
+          .flatMap((l) => l.text.split(ascii ? " | " : " \u00b7 "))
+      for (const [id, expected] of [["root", "tools: ?"], ["zero", "tools: 0"], ["busy", "tools: 3"]] as const) {
+        assert.deepEqual(
+          extras(id).filter((part) => part.startsWith("tools")),
+          [expected],
+          `${id} @${width}`,
+        )
+      }
+      assertGeometry(plan, width)
+    }
   }
 })
