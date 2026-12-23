@@ -1,6 +1,6 @@
 {
   "name": "@yohi/opencode-agent-graph",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": false,
   "description": "Read-only Session Graph panel for OpenCode 2.5.1",
   "license": "MIT",
