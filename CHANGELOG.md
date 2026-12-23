@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/yohi/opencode-agent-graph/compare/v0.2.1...v0.3.0) (2026-12-23)
+
+
+### Features
+
+* 幅広PanelのGraph表示とAgent詳細を追加 ([e29db1b](https://github.com/yohi/opencode-agent-graph/commit/e29db1b05592e31621e86d10d898260aab0aee3b))
+* 幅広PanelのGraph表示とAgent詳細を追加 ([21cf901](https://github.com/yohi/opencode-agent-graph/commit/21cf9018092d93b83bc3b9af147f57a5047627ac))
+
+
+### Bug Fixes
+
+* reduceの初期値を追加 ([5e329d1](https://github.com/yohi/opencode-agent-graph/commit/5e329d1db8476f36da21107018e36262a5d5ac48))
+* Wide Graphの親子接続と観測情報を保持 ([a4e8b44](https://github.com/yohi/opencode-agent-graph/commit/a4e8b444f820f8d808872d73f10778370bf09a9d))
+* エージェント表示とグラフ余白の異常値を修正 ([06b21c4](https://github.com/yohi/opencode-agent-graph/commit/06b21c4819f346d278b9c12177c550b7936547a5))
+* グラフ行の表示と重複名探索を改善 ([30bf8ca](https://github.com/yohi/opencode-agent-graph/commit/30bf8ca6151a3083cba5234369765669e5f64291))
+* 幅広Graphで状態と親子識別を維持 ([14d3d57](https://github.com/yohi/opencode-agent-graph/commit/14d3d5729902c0068a78a5e3a0db5a61decd6bc9))
+* 幅広Graphで親識別の省略を防ぐ ([b4e5405](https://github.com/yohi/opencode-agent-graph/commit/b4e54051bc258b75565f6248b5688211123624f7))
+
 ## [0.2.1](https://github.com/yohi/opencode-agent-graph/compare/v0.2.0...v0.2.1) (2026-12-22)
 
 
