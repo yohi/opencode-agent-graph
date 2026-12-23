@@ -78,6 +78,14 @@ function prefix(row: TreeRow, ascii: boolean): string {
   return out + (row.isLast ? elbow : tee) + (ascii ? " " : "")
 }
 
+/** Tree connector for a fallback row; ancestry too deep to draw becomes a depth number. */
+export function treeLead(row: TreeRow, width: number, ascii: boolean): string {
+  const full = prefix(row, ascii)
+  if (cellWidth(full) <= width) return full
+  const connector = row.isLast ? (ascii ? "`-- " : "\u2514\u2500 ") : ascii ? "+-- " : "\u251c\u2500 "
+  return `${ascii ? "..." : "\u2026"}${row.depth} ${connector}`
+}
+
 function statusText(node: GraphNode): string {
   if (node.currentStatus === "idle" && node.lastOutcome !== undefined) return `idle (${node.lastOutcome})`
   return node.currentStatus

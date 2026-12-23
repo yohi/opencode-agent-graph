@@ -5,6 +5,7 @@ import {
   formatAgentLabel,
   formatNodeBody,
   nodeBodyWidth,
+  treeLead,
   type NodeLine,
 } from "./presentation.ts"
 import { panelLayout } from "./registration.ts"
@@ -39,6 +40,8 @@ export type GraphPlan = {
 const CHROME = 4
 const MIN_NODE = 18
 const MAX_NODE = 40
+/** Body indent of a tree fallback row. */
+const LIST_INDENT = 2
 /** Cells between two generation columns; the trunk sits in the second one. */
 const COLUMN_GAP = 4
 /** Indent per generation, tried in order. */
@@ -270,4 +273,24 @@ export function planGraph(rows: readonly TreeRow[], width: number, ascii: boolea
   const titles = rows.map((row) => formatAgentLabel(row, rows, ascii))
   const wide = mode === "graph" ? planWide(rows, titles, available, ascii) : undefined
   return wide ?? planVertical(rows, titles, available, ascii)
+}
+
+export type TreeItem = { readonly id: SessionId; readonly lines: readonly string[] }
+
+/**
+ * Text rows for a hierarchy too deep for boxes: each name followed by the same content as its node.
+ * `width` is the host-given panel width, as for planGraph, so the information never depends on the
+ * scrollbar cell that is reserved here.
+ */
+export function planTreeList(rows: readonly TreeRow[], width: number, ascii: boolean): TreeItem[] {
+  const { mode, rowWidth } = panelLayout(width)
+  if (mode === "summary") return []
+  const available = rowWidth - 1
+  const ambiguous = ambiguousModels(rows)
+  return rows.map((row, i) => {
+    const lead = treeLead(row, Math.floor(available / 2), ascii)
+    const name = fitTitle(formatAgentLabel(row, rows, ascii), available - cellWidth(lead), ascii)
+    const body = formatNodeBody(row.node, available - LIST_INDENT, ascii, ambiguous[i])
+    return { id: row.id, lines: [`${lead}${name}`, ...body.map((line) => `${" ".repeat(LIST_INDENT)}${line.text}`)] }
+  })
 }

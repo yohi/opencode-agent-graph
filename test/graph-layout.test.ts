@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { planGraph, type GraphPlan, type PlanNode } from "../src/graph-layout.ts"
+import { planGraph, planTreeList, type GraphPlan, type PlanNode } from "../src/graph-layout.ts"
 import { cellWidth } from "../src/presentation.ts"
 import { flattenTree } from "../src/tree.ts"
 import type { GraphNode, GraphSnapshot, TreeRow } from "../src/types.ts"
@@ -360,6 +360,66 @@ test("node tool state: unknown, confirmed zero and running stay distinct beside 
         )
       }
       assertGeometry(plan, width)
+    }
+  }
+})
+
+/** A single chain d0 > d1 > ... whose boxes cannot fit; IDs differ from the visible names. */
+function deepChain(depth: number): readonly TreeRow[] {
+  return rowsOf(
+    Array.from({ length: depth + 1 }, (_, i) =>
+      node(`ses_raw_${i}`, i === 0 ? undefined : `ses_raw_${i - 1}`, {
+        agent: `d${i}`,
+        ...(i === depth
+          ? {
+              currentStatus: "idle",
+              lastOutcome: "interrupted",
+              locationRelation: "different-directory",
+              runningToolCount: 2,
+              modelProvenance: "last-observed",
+              observedModel: { providerID: "provider", modelID: "very-long-model-".repeat(6) },
+            }
+          : {
+              locationRelation: "unknown",
+              modelProvenance: "selected",
+              selectedModel: { providerID: "provider", modelID: "model" },
+            }),
+      }),
+    ),
+  )
+}
+
+/** The strings the panel shows for each row when boxes cannot fit. */
+function fallbackText(rows: readonly TreeRow[], width: number, ascii: boolean): string[][] {
+  return planTreeList(rows, width, ascii).map((item) => [...item.lines])
+}
+
+test("tree fallback keeps name, status, location, tool state and provenance inside the drawable width", () => {
+  for (const [depth, width] of [[3, 24], [16, 40]] as const) {
+    const rows = deepChain(depth)
+    for (const ascii of [false, true]) {
+      assert.equal(planGraph(rows, width, ascii), undefined, `boxes must not fit: depth ${depth} @${width}`)
+      const shown = fallbackText(rows, width, ascii)
+      assert.equal(shown.length, depth + 1)
+      for (const [i, lines] of shown.entries()) {
+        for (const line of lines) assert.ok(cellWidth(line) <= width - 1, `"${line}" > ${width - 1}`)
+        const all = lines.join("\n")
+        const at = `d${i} @${width}: ${all}`
+        assert.match(lines[0]!, new RegExp(`\\bd${i}$`), at)
+        if (i === depth) {
+          assert.match(all, /idle \(interrupted\)/, at)
+          assert.match(all, /cross-location/, at)
+          assert.match(all, /tools: 2/, at)
+          assert.match(all, /(^|\s)(last:|\[last\])/m, at)
+        } else {
+          assert.match(all, /running/, at)
+          assert.match(all, /location (unknown|\?)/, at)
+          assert.match(all, /tools: \?/, at)
+          assert.match(all, /(^|\s)(sel:|\[selected\])/m, at)
+        }
+        assert.doesNotMatch(all, /ses_raw|\/home\/|\/sb\//, at)
+        if (ascii) assert.ok(!/[^\x20-\x7e\n]/.test(all), at)
+      }
     }
   }
 })

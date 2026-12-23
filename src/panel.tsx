@@ -2,8 +2,8 @@ import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup
 import type { Plugin } from "@opencode/plugin/tui"
 import { CliRenderEvents, type ScrollBoxRenderable } from "@opentui/core"
 import type { Controller } from "./controller.ts"
-import { planGraph } from "./graph-layout.ts"
-import { cellWidth, formatAgentLabel, formatDetails, formatParentLabel, formatRow } from "./presentation.ts"
+import { planGraph, planTreeList } from "./graph-layout.ts"
+import { cellWidth, formatDetails, formatParentLabel } from "./presentation.ts"
 import {
   PANEL_NAME,
   captureNavigation,
@@ -89,6 +89,7 @@ export function AgentGraphPanel(props: {
   const rows = createMemo(() => flattenTree(snapshot()))
   const layout = createMemo(() => panelLayout(props.input.width))
   const plan = createMemo(() => planGraph(rows(), props.input.width, props.ascii))
+  const treeList = createMemo(() => (plan() === undefined ? planTreeList(rows(), props.input.width, props.ascii) : []))
   // Keyed by ID so renderables survive snapshot updates and resizes.
   const nodeIDs = createMemo(() => plan()?.nodes.map((node) => node.id) ?? [])
   const placedByID = createMemo(() => new Map(plan()?.nodes.map((node) => [node.id, node])))
@@ -219,7 +220,7 @@ export function AgentGraphPanel(props: {
     return parent === undefined ? undefined : formatParentLabel(parent, rows(), props.ascii)
   }
   const selectedRow = createMemo(() => rows().find((row) => row.id === selected()))
-  // Same one-cell scrollbar allowance as the graph plan, for the tree list and details.
+  // Same one-cell scrollbar allowance as the graph plan, for the details.
   const usableWidth = () => layout().rowWidth - 1
   const title = () => {
     const orientation = plan()?.orientation
@@ -277,25 +278,27 @@ export function AgentGraphPanel(props: {
   /** Compact tree used when boxed nodes cannot fit; the highlight covers only the row's text. */
   const treeRow = (row: TreeRow, index: () => number) => {
     const isSelected = () => row.id === selected()
-    const text = () => formatRow(row, usableWidth(), props.ascii, formatAgentLabel(row, rows(), props.ascii))
-    const width = () => Math.max(cellWidth(text().primary), cellWidth(text().detail ?? ""))
+    const lines = () => treeList()[index()]?.lines ?? []
     return (
       <box
         id={rowID(index())}
         flexDirection="column"
         alignSelf="flex-start"
-        width={width()}
+        width={Math.max(0, ...lines().map(cellWidth))}
         flexShrink={0}
         backgroundColor={isSelected() ? theme().background.selection : "transparent"}
       >
-        <text fg={isSelected() ? theme().text.selection : theme().text.base} wrapMode="none" truncate>
-          {text().primary}
-        </text>
-        <Show when={text().detail}>
-          <text fg={isSelected() ? theme().text.selection : theme().text.muted} wrapMode="none" truncate>
-            {text().detail ?? ""}
-          </text>
-        </Show>
+        <Index each={lines()}>
+          {(line, i) => (
+            <text
+              fg={isSelected() ? theme().text.selection : i === 0 ? theme().text.base : theme().text.muted}
+              wrapMode="none"
+              truncate
+            >
+              {line()}
+            </text>
+          )}
+        </Index>
       </box>
     )
   }
