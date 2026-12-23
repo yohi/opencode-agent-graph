@@ -211,7 +211,9 @@ export function formatNodeBody(node: GraphNode, width: number, ascii: boolean, s
   const symbol = statusSymbol(node, ascii)
   const status = `${symbol} ${statusText(node)}`
   const statusLines =
-    cellWidth(status) <= width ? [status] : [`${symbol} ${node.currentStatus}`, `(${node.lastOutcome})`]
+    cellWidth(status) > width && node.currentStatus === "idle" && node.lastOutcome !== undefined
+      ? [`${symbol} ${node.currentStatus}`, `(${node.lastOutcome})`]
+      : [status]
   const separator = ascii ? " | " : " \u00b7 "
   const extra: string[] = []
   for (const part of extraParts(node, width)) {

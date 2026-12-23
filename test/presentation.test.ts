@@ -6,6 +6,7 @@ import {
   formatAgentLabel,
   formatDetails,
   formatGraphRow,
+  formatNodeBody,
   formatParentLabel,
   formatRow,
   sanitizeLabel,
@@ -286,6 +287,19 @@ test("formatDetails reports a recorded last outcome for a non-idle agent only wh
   for (const extra of [{ currentStatus: "running" }, { currentStatus: "idle", lastOutcome: "failed" }] as const) {
     assert.ok(!formatDetails(mk(extra).node, 80, false).join("\n").includes("Last outcome"))
   }
+})
+
+test("formatNodeBody splits only an idle status that carries an outcome", () => {
+  const status = (extra: Partial<GraphNode>, width: number) =>
+    formatNodeBody(mk(extra).node, width, false)
+      .filter((line) => line.kind === "status")
+      .map((line) => line.text)
+
+  assert.deepEqual(status({ currentStatus: "idle", lastOutcome: "interrupted" }, 8), ["○ idle", "(interrupted)"])
+  assert.deepEqual(status({ currentStatus: "idle" }, 5), ["○ idle"])
+  assert.deepEqual(status({ currentStatus: "running" }, 8), ["● running"])
+  assert.deepEqual(status({ currentStatus: "running", lastOutcome: "failed" }, 8), ["● running"])
+  assert.deepEqual(status({ currentStatus: "unknown" }, 8), ["? unknown"])
 })
 
 test("formatDetails wraps a long model so provider, name and provenance stay complete", () => {
