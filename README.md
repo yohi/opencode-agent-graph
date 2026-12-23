@@ -8,7 +8,8 @@ summary for agents under the same Root Session in OpenCode 2.5.1.
 > **MVP — runtime partially verified.** Panel rendering, keyboard focus, and
 > navigation were checked in an isolated OpenCode 2.5.1 TypeScript TUI with
 > synthetic sessions and a local package build. Some items, including observed
-> Running and Unknown states, remain unverified. See the
+> Running and Unknown states and the later changes to Tool lines, deep-tree rows,
+> and capability checks, remain unverified in a live host. See the
 > [compatibility and acceptance record](docs/compatibility.md).
 
 ## Quick Start
@@ -37,11 +38,13 @@ Agent Graph / Wide
 │ build                │─┬──│ explore              │────│ grand                │
 │ ○ idle               │ │  │ ○ idle               │    │ ○ idle               │
 │ sel: synthetic-model │ │  │ sel: synthetic-model │    │ sel: synthetic-model │
+│ tools: ?             │ │  │ tools: ?             │    │ tools: ?             │
 └──────────────────────┘ │  └──────────────────────┘    └──────────────────────┘
                          │  ┌──────────────────────┐
                          └──│ review               │
                             │ ○ idle               │
                             │ model ?              │
+                            │ tools: ?             │
                             └──────────────────────┘
 ┌─Selected Agent──────────────────────────────────────────────────────────────────┐
 │ Agent: build · idle                                                             │
@@ -77,7 +80,8 @@ The layout follows the width of the panel, not of the terminal:
 | Under 24 | Summary counts only |
 
 If boxed nodes cannot fit, such as in a very deep hierarchy, the panel shows a
-compact text tree instead.
+compact text tree instead. Each row keeps the status, model, location relation,
+and Tool state; ancestry too deep to indent is shown as a depth number.
 
 Each node shows the agent name, its status (`●` running, `○` idle, `?`
 unknown), and a short model name. The marker states what the name is based on:
@@ -85,9 +89,10 @@ unknown), and a short model name. The marker states what the name is based on:
 last observed, and `model ?` unknown. A selected model is not evidence of the
 model actually used. A `via` line names the provider when the same model ID
 appears under different providers. Long model IDs are shortened in the middle;
-the details box shows the full provider, model ID, and provenance. Recorded
-elapsed time, running Tool count, and a location relation other than same
-directory appear as extra node lines.
+the details box shows the full provider, model ID, and provenance. Every node
+states its running Tool count: `tools: ?` means unknown, not zero. Recorded
+elapsed time and a location relation other than same directory also appear below
+the model.
 
 ## Features
 

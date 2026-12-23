@@ -10,7 +10,8 @@ Graph と稼働状態の概要を表示する、読み取り専用の Plugin で
 
 > **MVP — 実機確認は一部のみです。** 隔離した OpenCode 2.5.1 TypeScript TUI で、
 > 合成 Session とローカルで作成した package を使い、Panel の描画、キー操作の focus、
-> 画面遷移を確認しました。観測した Running と Unknown の状態など、一部は未確認です。
+> 画面遷移を確認しました。観測した Running と Unknown の状態、その後に変更した Tool の行、
+> 深い階層の行、Capability の確認など、一部は実機では未確認です。
 > [互換性と受入の記録](docs/compatibility.md)を参照してください。
 
 ## まず試す
@@ -40,11 +41,13 @@ Agent Graph / Wide
 │ build                │─┬──│ explore              │────│ grand                │
 │ ○ idle               │ │  │ ○ idle               │    │ ○ idle               │
 │ sel: synthetic-model │ │  │ sel: synthetic-model │    │ sel: synthetic-model │
+│ tools: ?             │ │  │ tools: ?             │    │ tools: ?             │
 └──────────────────────┘ │  └──────────────────────┘    └──────────────────────┘
                          │  ┌──────────────────────┐
                          └──│ review               │
                             │ ○ idle               │
                             │ model ?              │
+                            │ tools: ?             │
                             └──────────────────────┘
 ┌─Selected Agent──────────────────────────────────────────────────────────────────┐
 │ Agent: build · idle                                                             │
@@ -79,14 +82,16 @@ Layout は terminal ではなく Panel の幅に応じて切り替わります�
 | 24〜39 | Compact: 縮小した縦配置の Node |
 | 24 未満 | 件数の Summary のみ |
 
-深い階層などで枠付きの Node が収まらない場合は、コンパクトな文字の Tree を表示します。
+深い階層などで枠付きの Node が収まらない場合は、コンパクトな文字の Tree を表示します。各行は状態、
+モデル、Location の関係、Tool の状態を保持し、字下げできないほど深い階層は世代の番号で示します。
 
 各 Node には Agent 名、状態（`●` running、`○` idle、`?` unknown）、短いモデル名を表示します。
 モデル名の前の記号は根拠を示します。`sel:` は Session に選択されたモデル、`cur:` は現在の実行で観測、
 `last:` は最後に観測、`model ?` は不明です。選択されたモデルは、実際に使われたモデルの根拠では
 ありません。同じモデル ID が異なる Provider にある場合は、`via` の行で Provider を示します。
 長いモデル ID は中央を省略します。詳細の枠には Provider、モデル ID、取得根拠を省略せず表示します。
-記録がある経過時間と実行中の Tool 数、同一ディレクトリ以外の Location の関係は、Node の追加の行に表示します。
+すべての Node は実行中の Tool 数を示します。`tools: ?` は不明であり、0 件ではありません。記録がある
+経過時間と、同一ディレクトリ以外の Location の関係も、モデルの下に表示します。
 
 ## 主な機能
 

@@ -22,13 +22,18 @@
 | 読み込んだ package | ローカルで `npm pack --ignore-scripts` した tarball を展開して指定（SHA-256 `e15c6886e220423cdead5b78f468743b6b5ec34e08458689990ea90ff6302e94`）。公開版ではない |
 | 同定できていないもの | 実行ファイルと上記 Host commit の一致、実行ファイル内蔵の OpenTUI の版数（Host ソースの指定は 0.9.13） |
 
-上記 tarball はソースとテストが本 branch と同一で、本書と README の更新前に作成したものです。
+上記 tarball は、次の限定是正より**前**のビルドです。section 4 の runtime の結果はこのビルド
+以前に対するもので、是正後の実機確認は **NOT_RUN** です。
+
+- 枠付き Node と文字の Tree で、Tool の不明（`tools: ?`）と確認済み 0 件を区別する
+- 枠が入らない深い階層の行で、状態、location、Tool の状態、model の取得根拠を保持する
+- `context.renderer` の focus 用 surface を必須の Capability gate に加える
 
 ## 2. 実行したコマンドと結果
 
 | コマンド | 結果 |
 |---|---|
-| `npm test` | tests 220 / pass 220 / fail 0 / skipped 0 |
+| `npm test` | tests 224 / pass 224 / fail 0 / skipped 0 |
 | `npm run typecheck` | `tsc --noEmit` がエラー無しで終了 |
 | `git diff --check` | エラー無しで終了 |
 | `npm pack --dry-run --ignore-scripts` | total files 17 |
@@ -99,11 +104,12 @@ focus を移すのは、次のすべてが成り立つ場合だけです。
 条件が成立しない場合も focus は移さず、キーが効かない状態になるだけです。キーの有効条件
 （Host の focus と ScrollBox の focus の両方）は変えていません。
 
-**Capability gate との関係**: gate の対象は従来の 13 項目（`client.session.get` / `list` / `active`、
-`data.listen`、`data.session.message.list` / `sync`、`ui.slot`、`ui.panel.open` / `close` / `current`、
-`ui.router.current` / `navigate`、`keymap.layer`）のままで、`context.renderer` は含みません
-（`context.theme` と同じく描画側で使う API です）。非対応版は Host Version gate により従来どおり
-no-op です。
+**Capability gate との関係**: 必須の gate は 16 項目です。従来の 13 項目（`client.session.get` /
+`list` / `active`、`data.listen`、`data.session.message.list` / `sync`、`ui.slot`、
+`ui.panel.open` / `close` / `current`、`ui.router.current` / `navigate`、`keymap.layer`）に、
+`renderer.on`、`renderer.off`、`renderer.currentFocusedRenderable` を加えています。
+`currentFocusedRenderable` は `null`（focus なし）を正常とし、欠落または読み取り時の例外では
+何も登録せず no-op になります。非対応版は Host Version gate により従来どおり no-op です。
 
 ## 4. AC 別の受入状況
 
@@ -131,7 +137,8 @@ no-op です。
 
 ### 4.1 描画と focus の実機確認（2026-12-23）
 
-本書の更新時には実機を再実行していません。以下は同日の隔離環境での確認記録です。
+本書の更新時には実機を再実行していません。以下は同日の隔離環境での確認記録で、section 1 の
+限定是正より前のビルドに対するものです。
 
 | 項目 | 結果 |
 |---|---|
