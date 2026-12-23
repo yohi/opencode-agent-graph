@@ -79,6 +79,11 @@ function ambiguousModels(rows: readonly TreeRow[]): boolean[] {
   return rows.map((row) => (providers.get(evidencedModel(row.node)?.modelID ?? "")?.size ?? 0) > 1)
 }
 
+/** Distinct model IDs on display, so that shortening never makes two of them look alike. */
+function shownModelIDs(rows: readonly TreeRow[]): string[] {
+  return [...new Set(rows.flatMap((row) => evidencedModel(row.node)?.modelID ?? []))]
+}
+
 function naturalWidth(row: TreeRow, title: string, ascii: boolean, showProvider: boolean): number {
   return Math.max(MIN_NODE, Math.max(cellWidth(title), nodeBodyWidth(row.node, ascii, showProvider)) + CHROME)
 }
@@ -91,6 +96,7 @@ function nodeLines(
   ascii: boolean,
 ): NodeLine[][] {
   const ambiguous = ambiguousModels(rows)
+  const modelIDs = shownModelIDs(rows)
   const fitted = rows.map((_, i) => fitTitle(titles[i]!, widths[i]! - CHROME, ascii))
   const key = (i: number, title: string) => `${rows[i]!.depth}:${title}`
   const counts = new Map<string, number>()
@@ -108,7 +114,8 @@ function nodeLines(
       used.add(key(i, candidate))
       name = candidate
     }
-    return [{ kind: "name", text: name }, ...formatNodeBody(row.node, widths[i]! - CHROME, ascii, ambiguous[i])]
+    const body = formatNodeBody(row.node, widths[i]! - CHROME, ascii, ambiguous[i], modelIDs)
+    return [{ kind: "name", text: name }, ...body]
   })
 }
 
@@ -287,10 +294,11 @@ export function planTreeList(rows: readonly TreeRow[], width: number, ascii: boo
   if (mode === "summary") return []
   const available = rowWidth - 1
   const ambiguous = ambiguousModels(rows)
+  const modelIDs = shownModelIDs(rows)
   return rows.map((row, i) => {
     const lead = treeLead(row, Math.floor(available / 2), ascii)
     const name = fitTitle(formatAgentLabel(row, rows, ascii), available - cellWidth(lead), ascii)
-    const body = formatNodeBody(row.node, available - LIST_INDENT, ascii, ambiguous[i])
+    const body = formatNodeBody(row.node, available - LIST_INDENT, ascii, ambiguous[i], modelIDs)
     return { id: row.id, lines: [`${lead}${name}`, ...body.map((line) => `${" ".repeat(LIST_INDENT)}${line.text}`)] }
   })
 }

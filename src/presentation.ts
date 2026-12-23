@@ -206,8 +206,35 @@ export function nodeBodyWidth(node: GraphNode, ascii: boolean, showProvider = fa
   )
 }
 
+/**
+ * The model ID, shortened in the middle. It wraps in full instead when another of `modelIDs`, the
+ * ones shown beside it, would shorten to the same text.
+ */
+function modelIDLines(
+  model: { mark: string; id: string },
+  width: number,
+  ascii: boolean,
+  modelIDs: readonly string[],
+): string[] {
+  const room = width - cellWidth(model.mark)
+  const short = truncateMiddle(model.id, room, ascii)
+  const collides =
+    short !== model.id &&
+    modelIDs.some((modelID) => {
+      const other = label(modelID, ascii) || "?"
+      return other !== model.id && truncateMiddle(other, room, ascii) === short
+    })
+  return collides ? wrap(`${model.mark}${model.id}`, width) : [`${model.mark}${short}`]
+}
+
 /** Node lines below the title. Status is split, never truncated, when the outcome does not fit. */
-export function formatNodeBody(node: GraphNode, width: number, ascii: boolean, showProvider = false): NodeLine[] {
+export function formatNodeBody(
+  node: GraphNode,
+  width: number,
+  ascii: boolean,
+  showProvider = false,
+  modelIDs: readonly string[] = [],
+): NodeLine[] {
   const symbol = statusSymbol(node, ascii)
   const status = `${symbol} ${statusText(node)}`
   const statusLines =
@@ -223,10 +250,7 @@ export function formatNodeBody(node: GraphNode, width: number, ascii: boolean, s
     else extra.push(part)
   }
   const model = nodeModel(node, ascii)
-  const modelLines =
-    model === undefined
-      ? ["model ?"]
-      : [`${model.mark}${truncateMiddle(model.id, width - cellWidth(model.mark), ascii)}`]
+  const modelLines = model === undefined ? ["model ?"] : modelIDLines(model, width, ascii, modelIDs)
   // Wrapped, never truncated: providers that differ only near the end must stay distinct.
   if (showProvider && model !== undefined) modelLines.push(...wrap(`via ${model.provider}`, width))
   return [

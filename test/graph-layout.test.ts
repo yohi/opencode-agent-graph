@@ -341,6 +341,29 @@ test("node model: a long provider name wraps so providers sharing a prefix stay 
   }
 })
 
+test("node model: long IDs that would look the same after shortening wrap in full", () => {
+  const ids = ["us.anthropic.claude-sonnet-4-5-20250929-v1:0", "us.anthropic.claude-opus-4-5-20250929-v1:0"]
+  const unrelated = "gemini-3-pro-preview-with-a-long-suffix-09"
+  const rows = rowsOf(
+    [...ids, unrelated].map((id, i) =>
+      node(`n${i}`, i === 0 ? undefined : "n0", { modelProvenance: "selected", selectedModel: ref("p", id) }),
+    ),
+  )
+  for (const ascii of [false, true]) {
+    const plan = planGraph(rows, 24, ascii)!
+    const list = planTreeList(rows, 24, ascii)
+    for (const [i, id] of ids.entries()) {
+      const model = byID(plan, `n${i}`).lines.filter((l) => l.kind === "model")
+      assert.equal(model.map((l) => l.text.trim()).join(""), `sel: ${id}`)
+      const item = list.find((entry) => entry.id === `n${i}`)!
+      assert.ok(item.lines.map((l) => l.trim()).join("").includes(`sel: ${id}`), item.lines.join("\n"))
+    }
+    // A shortened ID that no other model shares stays on one line.
+    assert.equal(byID(plan, "n2").lines.filter((l) => l.kind === "model").length, 1)
+    assertGeometry(plan, 24)
+  }
+})
+
 test("node model: a long name keeps both ends and wide columns use spare panel width", () => {
   const id = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
   const rows = rowsOf([node("root", undefined, { modelProvenance: "selected", selectedModel: ref("p", id) })])
