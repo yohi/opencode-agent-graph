@@ -484,6 +484,78 @@ test("parent labels disambiguate original names and ASCII-collapsed names", () =
   assert.ok(asciiLabels.every((value) => /^[\x20-\x7e]+$/.test(value)))
 })
 
+test("wide graph falls back when a duplicate parent label would be truncated", () => {
+  const root = mk({ id: "root", agent: "R".repeat(30), locationRelation: "same-directory" })
+  const parentA = mk(
+    {
+      id: "parent-a",
+      parentID: "root",
+      agent: "longname",
+      currentStatus: "idle",
+      lastOutcome: "failed",
+      locationRelation: "same-directory",
+    },
+    1,
+    false,
+    [false],
+  )
+  const parentB = mk(
+    {
+      id: "parent-b",
+      parentID: "root",
+      agent: "longname",
+      currentStatus: "idle",
+      lastOutcome: "failed",
+      locationRelation: "same-directory",
+    },
+    1,
+    true,
+    [false],
+  )
+  const childA = mk({ id: "child-a", parentID: "parent-a", agent: "child-a" }, 2, false, [false, false])
+  const childB = mk({ id: "child-b", parentID: "parent-b", agent: "child-b" }, 2, true, [false, false])
+  const rows = [root, parentA, parentB, childA, childB]
+
+  for (const ascii of [false, true]) {
+    const labels = [parentA, parentB].map((parent) => formatAgentLabel(parent, rows, ascii))
+    assert.notEqual(labels[0], labels[1])
+    for (const [index, parent, child] of [
+      [0, parentA, childA],
+      [1, parentB, childB],
+    ] as const) {
+      const parentLabel = labels[index]!
+      const parentGraph = formatGraphRow(parent, 80, 2, ascii, root, formatAgentLabel(root, rows, ascii), parentLabel)
+      assert.equal(parentGraph, undefined, "truncated graph parent must use the Tree row")
+      const displayedParent = parentGraph ?? formatRow(parent, 80, ascii, parentLabel)
+      const displayedChild = formatGraphRow(
+        child,
+        80,
+        2,
+        ascii,
+        parent,
+        parentLabel,
+        formatAgentLabel(child, rows, ascii),
+      )!
+      assert.ok(displayedParent.primary.includes(parentLabel))
+      assert.ok(displayedChild.primary.includes(parentLabel))
+      assert.ok(cellWidth(displayedParent.primary) <= 80)
+      assert.ok(cellWidth(displayedChild.primary) <= 80)
+    }
+
+    const wideParentLabel = formatAgentLabel(parentA, rows, ascii)
+    const wideParent = formatGraphRow(
+      parentA,
+      120,
+      2,
+      ascii,
+      root,
+      formatAgentLabel(root, rows, ascii),
+      wideParentLabel,
+    )
+    assert.ok(wideParent?.primary.includes(wideParentLabel))
+  }
+})
+
 test("formatGraphRow lays generations out horizontally without exceeding panel width", () => {
   const parent = mk({ id: "parent", agent: "parent-agent" })
   const row = mk({ id: "child", parentID: "parent", agent: "child", currentStatus: "running" }, 2)

@@ -253,6 +253,7 @@ export function formatGraphRow(
   if (contentWidth < 24) return undefined
   const flat = { ...row, depth: 0, ancestorContinues: [] }
   const content = formatRow(flat, contentWidth, ascii, agentName)
+  if (agentName !== undefined && !content.primary.includes(agentName)) return undefined
   const model = modelText(row.node, ascii)
   const detail = `Location: ${graphLocationText(row.node.locationRelation)}${
     ascii ? " | Model: " : " \u00b7 Model: "
