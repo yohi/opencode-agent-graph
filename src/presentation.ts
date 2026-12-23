@@ -227,7 +227,8 @@ export function formatNodeBody(node: GraphNode, width: number, ascii: boolean, s
     model === undefined
       ? ["model ?"]
       : [`${model.mark}${truncateMiddle(model.id, width - cellWidth(model.mark), ascii)}`]
-  if (showProvider && model !== undefined) modelLines.push(truncate(`via ${model.provider}`, width, ascii))
+  // Wrapped, never truncated: providers that differ only near the end must stay distinct.
+  if (showProvider && model !== undefined) modelLines.push(...wrap(`via ${model.provider}`, width))
   return [
     ...statusLines.map((text): NodeLine => ({ kind: "status", text })),
     ...modelLines.map((text): NodeLine => ({ kind: "model", text })),
@@ -240,9 +241,14 @@ function modelDetails(node: GraphNode, width: number, ascii: boolean): string[] 
   const full = `Model: ${modelText(node, ascii)}`
   if (cellWidth(full) <= width || evidencedModel(node) === undefined) return [full]
   const split = full.indexOf("] ") + 1
-  const lines = [full.slice(0, split)]
-  let line = "  "
-  for (const { segment } of segmenter.segment(full.slice(split + 1))) {
+  return [full.slice(0, split), ...wrap(full.slice(split + 1), width, "  ")]
+}
+
+/** Wraps by grapheme without dropping any; continuation lines are indented. */
+function wrap(text: string, width: number, lead = ""): string[] {
+  const lines: string[] = []
+  let line = lead
+  for (const { segment } of segmenter.segment(text)) {
     if (cellWidth(line + segment) > width && line.trim() !== "") {
       lines.push(line)
       line = "  "

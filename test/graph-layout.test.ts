@@ -324,6 +324,23 @@ test("node model: the same name from different providers shows the provider", ()
   assertGeometry(plan, 100)
 })
 
+test("node model: a long provider name wraps so providers sharing a prefix stay distinct", () => {
+  const providers = ["azure-openai-eastus", "azure-openai-westus"]
+  const rows = rowsOf([
+    node("root", undefined, { modelProvenance: "selected", selectedModel: ref(providers[0]!, "gpt-6") }),
+    node("a", "root", { modelProvenance: "selected", selectedModel: ref(providers[1]!, "gpt-6") }),
+  ])
+  for (const ascii of [false, true]) {
+    const plan = planGraph(rows, 24, ascii)!
+    for (const [i, id] of ["root", "a"].entries()) {
+      // Every line after the model ID belongs to the provider.
+      const via = byID(plan, id).lines.filter((l) => l.kind === "model").slice(1)
+      assert.equal(via.map((l) => l.text.trim()).join(""), `via ${providers[i]}`)
+    }
+    assertGeometry(plan, 24)
+  }
+})
+
 test("node model: a long name keeps both ends and wide columns use spare panel width", () => {
   const id = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
   const rows = rowsOf([node("root", undefined, { modelProvenance: "selected", selectedModel: ref("p", id) })])
