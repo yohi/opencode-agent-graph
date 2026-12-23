@@ -1,12 +1,14 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import type { Plugin } from "@opencode/plugin/tui"
-import type { ScrollBoxRenderable } from "@opentui/core"
+import { CliRenderEvents, type ScrollBoxRenderable } from "@opentui/core"
 import type { Controller } from "./controller.ts"
-import { formatAgentLabel, formatDetails, formatGraphRow, formatParentLabel, formatRow } from "./presentation.ts"
+import { planGraph, planTreeList } from "./graph-layout.ts"
+import { cellWidth, formatDetails, formatParentLabel } from "./presentation.ts"
 import {
   PANEL_NAME,
   captureNavigation,
   isOwnPanel,
+  keepPanelFocus,
   navigateSelected,
   navigationMessage,
   panelKeyRun,
@@ -16,8 +18,8 @@ import {
   settleNavigation,
   summaryLines,
 } from "./registration.ts"
-import { flattenTree, graphIndent, moveSelection, moveSelectionHorizontal, resolveSelection } from "./tree.ts"
-import type { GraphSnapshot, SessionId } from "./types.ts"
+import { flattenTree, moveSelection, moveSelectionHorizontal, resolveSelection } from "./tree.ts"
+import type { GraphNode, GraphSnapshot, SessionId, TreeRow } from "./types.ts"
 
 type Context = Plugin.Context
 type PanelInput = {
@@ -32,6 +34,20 @@ type PanelInput = {
 }
 
 const rowID = (index: number) => `${PANEL_NAME}.row.${index}`
+
+const ASCII_BORDER = {
+  topLeft: "+",
+  topRight: "+",
+  bottomLeft: "+",
+  bottomRight: "+",
+  horizontal: "-",
+  vertical: "|",
+  topT: "+",
+  bottomT: "+",
+  leftT: "+",
+  rightT: "+",
+  cross: "+",
+}
 
 /**
  * Native `session.panel` content. Rendered only for our own panel name (guarded by the slot
@@ -72,8 +88,12 @@ export function AgentGraphPanel(props: {
 
   const rows = createMemo(() => flattenTree(snapshot()))
   const layout = createMemo(() => panelLayout(props.input.width))
+  const plan = createMemo(() => planGraph(rows(), props.input.width, props.ascii))
+  const treeList = createMemo(() => (plan() === undefined ? planTreeList(rows(), props.input.width, props.ascii) : []))
+  // Keyed by ID so renderables survive snapshot updates and resizes.
+  const nodeIDs = createMemo(() => plan()?.nodes.map((node) => node.id) ?? [])
+  const placedByID = createMemo(() => new Map(plan()?.nodes.map((node) => [node.id, node])))
   const [selected, setSelected] = createSignal<SessionId | undefined>()
-  const maxDepth = createMemo(() => rows().reduce((depth, row) => Math.max(depth, row.depth), 0))
   const [notice, setNotice] = createSignal<string | undefined>()
   const [target, setTarget] = createSignal<ScrollBoxRenderable | undefined>()
   let navigating = false
@@ -102,6 +122,16 @@ export function AgentGraphPanel(props: {
       }
     }),
   )
+
+  const panelFocus = keepPanelFocus(
+    props.context.renderer,
+    CliRenderEvents.FOCUSED_RENDERABLE,
+    () => props.input,
+    target,
+  )
+  onCleanup(panelFocus.dispose)
+  // The host may focus its box before it reports the panel focused, or before the target exists.
+  createEffect(on([() => props.input.focused, target], () => panelFocus.check()))
 
   const keysEnabled = () => {
     const box = target()
@@ -184,14 +214,99 @@ export function AgentGraphPanel(props: {
     ? "Arrows select | Enter session | f full"
     : `\u2191\u2193/\u2190\u2192 select${sep}Enter session${sep}f full`
 
+  const borderChars = props.ascii ? { customBorderChars: ASCII_BORDER } : {}
+  const parentName = (row: TreeRow) => {
+    const parent = rows().find((candidate) => candidate.id === row.node.parentID)
+    return parent === undefined ? undefined : formatParentLabel(parent, rows(), props.ascii)
+  }
+  const selectedRow = createMemo(() => rows().find((row) => row.id === selected()))
+  // Same one-cell scrollbar allowance as the graph plan, for the details.
+  const usableWidth = () => layout().rowWidth - 1
+  const title = () => {
+    const orientation = plan()?.orientation
+    if (layout().mode === "summary" || rows().length === 0) return "Agent Graph"
+    if (orientation === "wide") return "Agent Graph / Wide"
+    if (orientation === "vertical")
+      return layout().mode === "compact" ? "Agent Graph / Compact" : "Agent Graph / Vertical"
+    return "Agent Graph / Session Tree"
+  }
+  const statusColor = (status: GraphNode["currentStatus"]) => {
+    // The theme's added-text green: `feedback.success` is nearly invisible on light panels.
+    if (status === "running") return theme().diff.text.added
+    if (status === "unknown") return theme().text.feedback.warning.base
+    return theme().text.muted
+  }
+
+  const graphNode = (id: SessionId, index: () => number) => {
+    const placed = () => placedByID().get(id)
+    const status = () => rows()[index()]?.node.currentStatus ?? "unknown"
+    const isSelected = () => id === selected()
+    const color = (kind: string) => {
+      // Running keeps its colour on the selection too; it stays legible there in light and dark.
+      if (kind === "status" && status() === "running") return statusColor("running")
+      if (isSelected()) return theme().text.selection
+      if (kind === "status") return statusColor(status())
+      return kind === "extra" ? theme().text.muted : theme().text.base
+    }
+    return (
+      <box
+        id={rowID(index())}
+        position="absolute"
+        left={placed()?.x ?? 0}
+        top={placed()?.y ?? 0}
+        width={placed()?.width ?? 0}
+        height={placed()?.height ?? 0}
+        border
+        {...borderChars}
+        borderColor={isSelected() ? theme().text.selection : theme().text.muted}
+        backgroundColor={isSelected() ? theme().background.selection : "transparent"}
+        flexDirection="column"
+        paddingLeft={1}
+        paddingRight={1}
+      >
+        <Index each={placed()?.lines ?? []}>
+          {(line) => (
+            <text fg={color(line().kind)} wrapMode="none" truncate>
+              {line().text}
+            </text>
+          )}
+        </Index>
+      </box>
+    )
+  }
+
+  /** Compact tree used when boxed nodes cannot fit; the highlight covers only the row's text. */
+  const treeRow = (row: TreeRow, index: () => number) => {
+    const isSelected = () => row.id === selected()
+    const lines = () => treeList()[index()]?.lines ?? []
+    return (
+      <box
+        id={rowID(index())}
+        flexDirection="column"
+        alignSelf="flex-start"
+        width={Math.max(0, ...lines().map(cellWidth))}
+        flexShrink={0}
+        backgroundColor={isSelected() ? theme().background.selection : "transparent"}
+      >
+        <Index each={lines()}>
+          {(line, i) => {
+            // The first line names the agent; the rest are its evidence.
+            const plain = () => (i === 0 ? theme().text.base : theme().text.muted)
+            return (
+              <text fg={isSelected() ? theme().text.selection : plain()} wrapMode="none" truncate>
+                {line()}
+              </text>
+            )
+          }}
+        </Index>
+      </box>
+    )
+  }
+
   return (
     <scrollbox ref={setTarget} focused={props.input.focused} flexGrow={1} scrollY stickyScroll={false}>
       <text fg={theme().text.base} wrapMode="none" truncate>
-        {layout().mode === "summary"
-          ? "Agent Graph"
-          : layout().mode === "graph"
-            ? "Agent Graph / Wide"
-            : "Agent Graph / Session Tree"}
+        {title()}
       </text>
       <For each={summaryLines(snapshot(), props.ascii)}>
         {(line) => (
@@ -201,70 +316,47 @@ export function AgentGraphPanel(props: {
         )}
       </For>
       <Show when={layout().mode !== "summary"}>
-        <For each={rows()}>
-          {(row, index) => {
-            const isSelected = () => row.id === selected()
-            const parent = () =>
-              row.node.parentID === undefined ? undefined : rows().find((candidate) => candidate.id === row.node.parentID)
-            const parentName = () => {
-              const p = parent()
-              return p === undefined ? undefined : formatParentLabel(p, rows(), props.ascii)
-            }
-            const agentName = () => formatAgentLabel(row, rows(), props.ascii)
-            // panelLayout owns the width tiers; graph fallback subtracts its own indent.
-            const text = () => {
-              if (layout().mode !== "graph")
-                return formatRow(row, layout().rowWidth, props.ascii, agentName())
-              const rowWidth = layout().rowWidth
-              const offset = graphIndent(row.depth, rowWidth, maxDepth())
-              const graph = formatGraphRow(
-                row,
-                rowWidth,
-                maxDepth(),
-                props.ascii,
-                parent(),
-                parentName(),
-                agentName(),
-              )
-              if (graph !== undefined) return graph
-              const fallback = formatRow(row, Math.max(0, rowWidth - offset), props.ascii, agentName())
-              return { ...fallback, primary: `${" ".repeat(offset)}${fallback.primary}` }
-            }
-            return (
-              <box
-                id={rowID(index())}
-                flexDirection="column"
-                backgroundColor={isSelected() ? theme().background.selection : undefined}
-              >
-                <text fg={isSelected() ? theme().text.selection : theme().text.base} wrapMode="none" truncate>
-                  {text().primary}
-                </text>
-                <Show when={layout().mode === "graph"}>
-                  <text fg={theme().text.muted} wrapMode="none" truncate>
-                    {`Status: ${text().status}`}
+        <Show when={plan() !== undefined} fallback={<For each={rows()}>{treeRow}</For>}>
+          <box position="relative" width={plan()?.width ?? 0} height={plan()?.height ?? 0} flexShrink={0}>
+            {/* Painted first, so nodes always cover their own cells. */}
+            <text
+              position="absolute"
+              left={0}
+              top={0}
+              width={plan()?.width ?? 0}
+              height={plan()?.height ?? 0}
+              fg={theme().text.muted}
+              wrapMode="none"
+            >
+              {plan()?.connectors.join("\n") ?? ""}
+            </text>
+            <For each={nodeIDs()}>{graphNode}</For>
+          </box>
+        </Show>
+        <Show when={selectedRow()}>
+          {(row: () => TreeRow) => (
+            <box
+              border
+              {...borderChars}
+              borderColor={theme().text.muted}
+              title="Selected Agent"
+              titleColor={theme().text.base}
+              flexDirection="column"
+              width={usableWidth()}
+              flexShrink={0}
+              paddingLeft={1}
+              paddingRight={1}
+            >
+              <Index each={formatDetails(row().node, usableWidth() - 4, props.ascii, parentName(row()))}>
+                {(line) => (
+                  <text fg={theme().text.base} wrapMode="none" truncate>
+                    {line()}
                   </text>
-                </Show>
-                <Show when={text().detail}>
-                  <text fg={theme().text.muted} wrapMode="none" truncate>
-                    {text().detail ?? ""}
-                  </text>
-                </Show>
-                <Show when={isSelected()}>
-                  <text fg={theme().text.muted} wrapMode="none" truncate>
-                    Selected Agent
-                  </text>
-                  <For each={formatDetails(row.node, layout().rowWidth, props.ascii, parentName())}>
-                    {(line) => (
-                      <text fg={theme().text.base} wrapMode="none" truncate>
-                        {line}
-                      </text>
-                    )}
-                  </For>
-                </Show>
-              </box>
-            )
-          }}
-        </For>
+                )}
+              </Index>
+            </box>
+          )}
+        </Show>
         <Show when={notice()}>
           <text fg={theme().text.feedback.warning.base} wrapMode="none" truncate>
             {notice() ?? ""}

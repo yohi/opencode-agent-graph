@@ -1,4 +1,4 @@
-import type { GraphNode, TreeRow } from "./types.ts"
+import type { GraphNode, ModelRef, TreeRow } from "./types.ts"
 import { graphIndent } from "./tree.ts"
 
 // eslint-disable-next-line no-control-regex
@@ -78,6 +78,15 @@ function prefix(row: TreeRow, ascii: boolean): string {
   return out + (row.isLast ? elbow : tee) + (ascii ? " " : "")
 }
 
+/** Tree connector for a fallback row; ancestry too deep to draw becomes a depth number. */
+export function treeLead(row: TreeRow, width: number, ascii: boolean): string {
+  const full = prefix(row, ascii)
+  if (cellWidth(full) <= width) return full
+  const elbow = ascii ? "`-- " : "\u2514\u2500 "
+  const tee = ascii ? "+-- " : "\u251c\u2500 "
+  return `${ascii ? "..." : "\u2026"}${row.depth} ${row.isLast ? elbow : tee}`
+}
+
 function statusText(node: GraphNode): string {
   if (node.currentStatus === "idle" && node.lastOutcome !== undefined) return `idle (${node.lastOutcome})`
   return node.currentStatus
@@ -109,13 +118,14 @@ function elapsed(ms: number): string {
   return `${Math.floor(m / 60)}h${m % 60}m`
 }
 
+/** The model that the provenance actually vouches for. */
+export function evidencedModel(node: GraphNode): ModelRef | undefined {
+  if (node.modelProvenance === "selected") return node.selectedModel
+  return node.modelProvenance === "unknown" ? undefined : node.observedModel
+}
+
 function modelText(node: GraphNode, ascii: boolean): string {
-  const ref =
-    node.modelProvenance === "selected"
-      ? node.selectedModel
-      : node.modelProvenance === "unknown"
-        ? undefined
-        : node.observedModel
+  const ref = evidencedModel(node)
   const tag =
     node.modelProvenance === "current-observed"
       ? "current"
@@ -125,6 +135,151 @@ function modelText(node: GraphNode, ascii: boolean): string {
   // Provenance tag goes first so right-side truncation can never drop it.
   if (ref === undefined) return `[${tag}] model ?`
   return `[${tag}] ${label(ref.providerID, ascii)}/${label(ref.modelID, ascii)}`
+}
+
+/** Truncates an agent title while keeping its duplicate suffix, e.g. ` (2)`. */
+export function fitTitle(title: string, width: number, ascii: boolean): string {
+  if (cellWidth(title) <= width) return title
+  const suffix = / \(\d+\)$/.exec(title)?.[0] ?? ""
+  if (suffix === "" || width - suffix.length < 4) return truncate(title, width, ascii)
+  return `${truncate(title.slice(0, -suffix.length), width - suffix.length, ascii)}${suffix}`
+}
+
+export type NodeLine = { readonly kind: "name" | "status" | "model" | "extra"; readonly text: string }
+
+/** Truncates the middle, so both the family and the version of a model ID survive. */
+function truncateMiddle(text: string, width: number, ascii: boolean): string {
+  if (cellWidth(text) <= width) return text
+  const ell = ascii ? "..." : "\u2026"
+  const room = width - ell.length
+  if (room < 2) return truncate(text, width, ascii)
+  const parts = Array.from(segmenter.segment(text), (s) => s.segment)
+  let head = ""
+  while (parts.length > 0 && cellWidth(head + parts[0]) <= Math.ceil(room / 2)) head += parts.shift()
+  let tail = ""
+  while (parts.length > 0 && cellWidth(parts.at(-1)! + tail) <= room - cellWidth(head)) tail = parts.pop() + tail
+  return `${head}${ell}${tail}`
+}
+
+const PROVENANCE_MARK = { selected: "sel", "current-observed": "cur", "last-observed": "last", unknown: "" } as const
+
+/** Short node form: provenance marker and model ID. The details keep provider and full provenance. */
+function nodeModel(node: GraphNode, ascii: boolean): { mark: string; id: string; provider: string } | undefined {
+  const ref = evidencedModel(node)
+  if (ref === undefined) return undefined
+  return {
+    mark: `${PROVENANCE_MARK[node.modelProvenance]}: `,
+    id: label(ref.modelID, ascii) || "?",
+    provider: label(ref.providerID, ascii) || "?",
+  }
+}
+
+function statusSymbol(node: GraphNode, ascii: boolean): string {
+  if (node.currentStatus === "running") return ascii ? "*" : "\u25cf"
+  if (node.currentStatus === "idle") return ascii ? "o" : "\u25cb"
+  return "?"
+}
+
+/**
+ * Supplements below the model; the full evidence stays in the details region. The tool state is
+ * always stated, so unknown is never read as a confirmed zero.
+ */
+function extraParts(node: GraphNode, width: number): string[] {
+  const parts: string[] = []
+  if (node.locationRelation === "different-directory") parts.push("cross-location")
+  if (node.locationRelation === "unknown")
+    parts.push(cellWidth("location unknown") <= width ? "location unknown" : "location ?")
+  if (node.elapsedMs !== undefined) parts.push(elapsed(node.elapsedMs))
+  parts.push(node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount}`)
+  return parts
+}
+
+/** Widest untruncated line of a node below its title. */
+export function nodeBodyWidth(node: GraphNode, ascii: boolean, showProvider = false): number {
+  const separator = ascii ? " | " : " \u00b7 "
+  const model = nodeModel(node, ascii)
+  return Math.max(
+    cellWidth(`${statusSymbol(node, ascii)} ${statusText(node)}`),
+    cellWidth(model === undefined ? "model ?" : `${model.mark}${model.id}`),
+    showProvider && model !== undefined ? cellWidth(`via ${model.provider}`) : 0,
+    cellWidth(extraParts(node, Number.POSITIVE_INFINITY).join(separator)),
+  )
+}
+
+/**
+ * The model ID, shortened in the middle. It wraps in full instead when another of `modelIDs`, the
+ * ones shown beside it, would shorten to the same text.
+ */
+function modelIDLines(
+  model: { mark: string; id: string },
+  width: number,
+  ascii: boolean,
+  modelIDs: readonly string[],
+): string[] {
+  const room = width - cellWidth(model.mark)
+  const short = truncateMiddle(model.id, room, ascii)
+  const collides =
+    short !== model.id &&
+    modelIDs.some((modelID) => {
+      const other = label(modelID, ascii) || "?"
+      return other !== model.id && truncateMiddle(other, room, ascii) === short
+    })
+  return collides ? wrap(`${model.mark}${model.id}`, width) : [`${model.mark}${short}`]
+}
+
+/** Node lines below the title. Status is split, never truncated, when the outcome does not fit. */
+export function formatNodeBody(
+  node: GraphNode,
+  width: number,
+  ascii: boolean,
+  showProvider = false,
+  modelIDs: readonly string[] = [],
+): NodeLine[] {
+  const symbol = statusSymbol(node, ascii)
+  const status = `${symbol} ${statusText(node)}`
+  const statusLines =
+    cellWidth(status) > width && node.currentStatus === "idle" && node.lastOutcome !== undefined
+      ? [`${symbol} ${node.currentStatus}`, `(${node.lastOutcome})`]
+      : [status]
+  const separator = ascii ? " | " : " \u00b7 "
+  const extra: string[] = []
+  for (const part of extraParts(node, width)) {
+    const last = extra.at(-1)
+    if (last !== undefined && cellWidth(`${last}${separator}${part}`) <= width)
+      extra[extra.length - 1] = `${last}${separator}${part}`
+    else extra.push(part)
+  }
+  const model = nodeModel(node, ascii)
+  const modelLines = model === undefined ? ["model ?"] : modelIDLines(model, width, ascii, modelIDs)
+  // Wrapped, never truncated: providers that differ only near the end must stay distinct.
+  if (showProvider && model !== undefined) modelLines.push(...wrap(`via ${model.provider}`, width))
+  return [
+    ...statusLines.map((text): NodeLine => ({ kind: "status", text })),
+    ...modelLines.map((text): NodeLine => ({ kind: "model", text })),
+    ...extra.map((text): NodeLine => ({ kind: "extra", text })),
+  ]
+}
+
+/** The full model on one line when it fits, otherwise wrapped below its provenance. */
+function modelDetails(node: GraphNode, width: number, ascii: boolean): string[] {
+  const full = `Model: ${modelText(node, ascii)}`
+  if (cellWidth(full) <= width || evidencedModel(node) === undefined) return [full]
+  const split = full.indexOf("] ") + 1
+  return [full.slice(0, split), ...wrap(full.slice(split + 1), width, "  ")]
+}
+
+/** Wraps by grapheme without dropping any; continuation lines are indented. */
+function wrap(text: string, width: number, lead = ""): string[] {
+  const lines: string[] = []
+  let line = lead
+  for (const { segment } of segmenter.segment(text)) {
+    if (cellWidth(line + segment) > width && line.trim() !== "") {
+      lines.push(line)
+      line = "  "
+    }
+    line += segment
+  }
+  return [...lines, line]
 }
 
 export function formatDetails(node: GraphNode, width: number, ascii: boolean, parentAgent?: string): string[] {
@@ -140,7 +295,9 @@ export function formatDetails(node: GraphNode, width: number, ascii: boolean, pa
   const tools = node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount} running`
   const lines = [
     `Agent: ${agent}${separator}${statusText(node)}`,
-    `Model: ${modelText(node, ascii)}`,
+    // An idle status already carries its outcome.
+    ...(node.lastOutcome !== undefined && node.currentStatus !== "idle" ? [`Last outcome: ${node.lastOutcome}`] : []),
+    ...modelDetails(node, Math.floor(width), ascii),
     `Parent: ${node.parentID === undefined ? "root" : label(parentAgent ?? "", ascii) || "parent"}`,
     `Location: ${locationText(node.locationRelation)}`,
     `Elapsed: ${node.elapsedMs === undefined ? "unknown" : elapsed(node.elapsedMs)}`,

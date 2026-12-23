@@ -67,6 +67,55 @@ export function panelKeysEnabled(input: { readonly name: string; readonly focuse
   return canHandlePanelKey(input.focused, targetFocused, isOwnPanel(input.name), true)
 }
 
+/** Structural view of a renderable: enough to walk parents without a runtime host import. */
+export type FocusNode = { readonly parent?: unknown }
+export type FocusTarget = FocusNode & { readonly isDestroyed?: boolean; focus(): void }
+export type FocusRenderer = {
+  readonly currentFocusedRenderable: unknown
+  on(event: string, listener: () => void): unknown
+  off(event: string, listener: () => void): unknown
+}
+
+/** True only when focus sits on a box wrapping our target while the host reports our panel as focused. */
+export function shouldReclaimPanelFocus(
+  input: { readonly name: string; readonly focused: boolean },
+  target: FocusNode,
+  current: unknown,
+): boolean {
+  if (!input.focused || !isOwnPanel(input.name) || !current) return false
+  for (let node = target.parent; node; node = (node as FocusNode).parent) if (node === current) return true
+  return false
+}
+
+/**
+ * The host focuses the box that contains the panel slot (click, pane keys, fullscreen, narrow resize),
+ * not the scrollbox our keys require. Hand that focus down, once per focus change or `check`.
+ * Focus anywhere else (composer, dialog, another panel) is never touched.
+ */
+export function keepPanelFocus(
+  renderer: FocusRenderer,
+  event: string,
+  input: () => { readonly name: string; readonly focused: boolean },
+  target: () => FocusTarget | undefined,
+): { check(): void; dispose(): void } {
+  let live = true
+  // Deferred so the host finishes its own focus handling first.
+  const check = () =>
+    queueMicrotask(() => {
+      const box = target()
+      if (!live || box === undefined || box.isDestroyed) return
+      if (shouldReclaimPanelFocus(input(), box, renderer.currentFocusedRenderable)) box.focus()
+    })
+  renderer.on(event, check)
+  return {
+    check,
+    dispose() {
+      live = false
+      renderer.off(event, check)
+    },
+  }
+}
+
 /**
  * Wraps a panel key action for KeymapCommand.run. When the panel is not interactive
  * (summary width or not focused) it returns false, which the public keymap contract
@@ -125,6 +174,7 @@ export function hasRequiredCapabilities(context: unknown): boolean {
     const panel = objectRecord(ui?.panel)
     const router = objectRecord(ui?.router)
     const keymap = objectRecord(c?.keymap)
+    const renderer = objectRecord(c?.renderer)
     return (
       typeof session?.get === "function" &&
       typeof session.list === "function" &&
@@ -138,7 +188,11 @@ export function hasRequiredCapabilities(context: unknown): boolean {
       typeof panel.current === "function" &&
       typeof router?.current === "function" &&
       typeof router.navigate === "function" &&
-      typeof keymap?.layer === "function"
+      typeof keymap?.layer === "function" &&
+      typeof renderer?.on === "function" &&
+      typeof renderer.off === "function" &&
+      // null means nothing is focused; a missing or unreadable property fails the gate.
+      renderer.currentFocusedRenderable !== undefined
     )
   } catch {
     return false
