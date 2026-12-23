@@ -1,4 +1,5 @@
 import type { GraphNode, TreeRow } from "./types.ts"
+import { graphIndent } from "./tree.ts"
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[@-Z\\-_]|[ -/]+[0-~])/g
@@ -85,13 +86,19 @@ function statusText(node: GraphNode): string {
 function compactPrimary(row: TreeRow, agent: string, status: string, width: number, ascii: boolean): string {
   const statusBudget = Math.min(cellWidth(status), Math.max(0, width - 3))
   const shownStatus = truncate(status, statusBudget, ascii)
-  const labelBudget = Math.max(0, width - cellWidth(shownStatus) - 1)
+  const marker =
+    row.node.locationRelation === "different-directory"
+      ? ascii ? "!" : "≠"
+      : row.node.locationRelation === "unknown"
+        ? "?"
+        : "="
+  const labelBudget = Math.max(0, width - cellWidth(shownStatus) - cellWidth(marker) - 2)
   const tree = prefix(row, ascii)
   const treeBudget = Math.min(cellWidth(tree), Math.max(0, labelBudget - 1))
   const shownTree = truncate(tree, treeBudget, ascii)
   const agentBudget = Math.max(0, labelBudget - cellWidth(shownTree))
   const shownAgent = truncate(agent, agentBudget, ascii)
-  return `${shownTree}${shownAgent} ${shownStatus}`
+  return `${shownTree}${shownAgent} ${marker} ${shownStatus}`
 }
 
 function elapsed(ms: number): string {
@@ -120,23 +127,94 @@ function modelText(node: GraphNode, ascii: boolean): string {
   return `[${tag}] ${label(ref.providerID, ascii)}/${label(ref.modelID, ascii)}`
 }
 
-export function formatRow(row: TreeRow, width: number, ascii: boolean): { primary: string; detail?: string } {
-  const node = row.node
+export function formatDetails(node: GraphNode, width: number, ascii: boolean, parentAgent?: string): string[] {
   const agent = label(node.agent ?? "", ascii) || "agent"
+  const separator = ascii ? " | " : " \u00b7 "
+  const toolNames = node.tools
+    .slice(0, 3)
+    .map((tool) => {
+      const name = label(tool.name, ascii)
+      return name ? `${name} (${tool.state})` : ""
+    })
+    .filter(Boolean)
+  const tools = node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount} running`
+  const lines = [
+    `Agent: ${agent}${separator}${statusText(node)}`,
+    `Model: ${modelText(node, ascii)}`,
+    `Parent: ${node.parentID === undefined ? "root" : label(parentAgent ?? "", ascii) || "parent"}`,
+    `Location: ${locationText(node.locationRelation)}`,
+    `Elapsed: ${node.elapsedMs === undefined ? "unknown" : elapsed(node.elapsedMs)}`,
+    `${tools}${toolNames.length === 0 ? "" : ` | ${toolNames.join(",")}`}`,
+  ]
+  return lines.map((line) => truncate(line, Math.max(0, Math.floor(width)), ascii))
+}
+
+function locationText(relation: GraphNode["locationRelation"]): string {
+  if (relation === "same-directory") return "same directory"
+  if (relation === "different-directory") return "different directory (cross-location)"
+  return "unknown"
+}
+
+function graphLocationText(relation: GraphNode["locationRelation"]): string {
+  if (relation === "same-directory") return "same directory"
+  if (relation === "different-directory") return "cross-location"
+  return "unknown"
+}
+
+export function formatAgentLabel(target: TreeRow, rows: readonly TreeRow[], ascii: boolean): string {
+  const peers = rows.filter((row) => row.depth === target.depth)
+  const names = peers.map((row) => label(row.node.agent ?? "", ascii) || "agent")
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const reserved = new Set(names)
+  const used = new Set<string>()
+  const nextSuffix = new Map<string, number>()
+  const displayNames = peers.map((row, index) => {
+    const name = names[index]!
+    if (counts.get(name) === 1) {
+      used.add(name)
+      return name
+    }
+    let suffix = nextSuffix.get(name) ?? 1
+    let candidate = `${name} (${suffix})`
+    while (reserved.has(candidate) || used.has(candidate)) {
+      suffix++
+      candidate = `${name} (${suffix})`
+    }
+    nextSuffix.set(name, suffix + 1)
+    used.add(candidate)
+    return candidate
+  })
+  const index = peers.findIndex((row) => row.id === target.id)
+  return index < 0 ? label(target.node.agent ?? "", ascii) || "agent" : displayNames[index]!
+}
+
+export function formatParentLabel(parent: TreeRow, rows: readonly TreeRow[], ascii: boolean): string {
+  return formatAgentLabel(parent, rows, ascii)
+}
+
+export function formatRow(
+  row: TreeRow,
+  width: number,
+  ascii: boolean,
+  agentName?: string,
+): { primary: string; detail?: string; status: string } {
+  const node = row.node
+  const agent = label(agentName ?? node.agent ?? "", ascii) || "agent"
   const head = prefix(row, ascii) + agent
-  if (width < 24) return { primary: truncate(head, width, ascii) }
+  const status = statusText(node)
+  if (width < 24) return { primary: truncate(head, width, ascii), status }
   const relation =
     node.locationRelation === "different-directory"
       ? "cross-location"
       : node.locationRelation === "unknown"
         ? "location unknown"
         : ""
-  const status = statusText(node)
   const primary =
     width < 40
       ? compactPrimary(row, agent, status, width, ascii)
       : truncate(`${prefix(row, ascii)}${relation ? `${relation} ` : ""}${agent} ${status}`, width, ascii)
-  if (width < 40) return { primary }
+  if (width < 40) return { primary, status }
   const toolStatus = node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount} running`
   const tools = node.tools.slice(0, 3).map((t) => label(t.name, ascii))
   const toolNames = tools.join(",")
@@ -151,5 +229,41 @@ export function formatRow(row: TreeRow, width: number, ascii: boolean): { primar
   const contextBudget = Math.max(0, width - cellWidth(toolSection) - cellWidth(separator))
   const shownContext = truncate(context.join(separator), contextBudget, ascii)
   const detail = shownContext ? `${toolSection}${separator}${shownContext}` : toolSection
-  return { primary, detail: truncate(detail, width, ascii) }
+  return { primary, detail: truncate(detail, width, ascii), status }
+}
+
+export function formatGraphRow(
+  row: TreeRow,
+  width: number,
+  maxDepth: number,
+  ascii: boolean,
+  parent?: TreeRow,
+  parentAgent?: string,
+  agentName?: string,
+): { primary: string; detail?: string; status: string } | undefined {
+  const panelWidth = Math.max(0, Math.floor(width))
+  if (row.depth > 0 && (parent === undefined || parent.id !== row.node.parentID)) return undefined
+  const offset = graphIndent(row.depth, panelWidth, maxDepth)
+  const connector =
+      row.depth === 0
+      ? ascii ? "* " : "\u25cf "
+      : `${row.isLast ? (ascii ? "`-- " : "\u2514\u2500 ") : (ascii ? "+-- " : "\u251c\u2500 ")}${
+          label(parentAgent ?? parent?.node.agent ?? "", ascii) || "agent"
+        } ${ascii ? "->" : "\u2192"} `
+  const connectorWidth = cellWidth(connector)
+  const contentWidth = Math.max(0, panelWidth - offset - connectorWidth)
+  if (contentWidth < 24) return undefined
+  const flat = { ...row, depth: 0, ancestorContinues: [] }
+  const normalizedAgentName = label(agentName ?? row.node.agent ?? "", ascii) || "agent"
+  const content = formatRow(flat, contentWidth, ascii, normalizedAgentName)
+  if (agentName !== undefined && !content.primary.includes(normalizedAgentName)) return undefined
+  const model = modelText(row.node, ascii)
+  const detail = `Location: ${graphLocationText(row.node.locationRelation)}${
+    ascii ? " | Model: " : " \u00b7 Model: "
+  }${model}`
+  return {
+    primary: `${" ".repeat(offset)}${connector}${content.primary}`,
+    detail: truncate(detail, panelWidth, ascii),
+    status: content.status,
+  }
 }

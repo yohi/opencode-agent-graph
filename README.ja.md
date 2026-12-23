@@ -25,14 +25,18 @@ OpenCode 2.5.1 の TUI Plugin として設定してください。Plugin ID は
 `opencode-agent-graph`、package entry は `./tui` です。
 
 Session を開いて `/agent-graph` を実行するか、command palette から
-**Agent Graph: open session tree** を選んでください。Native Panel に Session Tree が表示されます。
-Panel に focus がある間、矢印キーで Session を選び、`Enter` で移動し、`f` で全画面表示を切り替えます。
-閉じる操作、Escape、resize は Host の操作に従います。
+**Agent Graph: open session tree** を選んでください。Native Panel には Session Graph が表示されます。
+幅が十分ある場合は世代を横方向に並べ、狭い場合は縦方向のコンパクトな Tree に切り替えます。
+選択中の Agent の詳細は Graph の下に表示されます。Panel に focus がある間、矢印キーで Session を選び、
+`Enter` で移動し、`f` で全画面表示を切り替えます。閉じる操作、Escape、resize は Host の操作に従います。
 
 ## 主な機能
 
 - 既存の Sidebar を置き換えず、Running / Idle / Unknown の概要を追加します。
 - 明示された Session の親子関係を表示します。Task の依存関係を示す DAG ではありません。
+- 広い Panel では親から子の世代を横方向に並べ、狭い場合はコンパクトな縦 Tree にします。
+- 広い Graph でも各 Agent の状態、Model の取得根拠、Location の関係を保持し、選択詳細では同一・異なる・不明を区別します。
+- 選択中の Agent について、取得できた Model、状態、経過時間、親、Tool 情報を表示します。
 - 観測した稼働状態と、Unknown または stale な状態を区別します。
 - Herdr、Justice、Freedom、tui-compact への依存はありません。
 

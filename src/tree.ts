@@ -69,3 +69,42 @@ export function moveSelection(
   const j = Math.min(rows.length - 1, Math.max(0, i + delta))
   return rows[j]?.id
 }
+
+/** Horizontal offset for a generation column, bounded by the final terminal cell. */
+export function graphIndent(depth: number, width: number, maxDepth: number): number {
+  if (
+    !Number.isFinite(depth) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(maxDepth) ||
+    width <= 43 ||
+    depth <= 0 ||
+    maxDepth <= 0
+  )
+    return 0
+  const columns = Math.min(24, Math.floor((Math.floor(width) - 43) / Math.max(1, Math.floor(maxDepth))))
+  return Math.min(Math.floor(depth) * columns, Math.floor(width) - 1)
+}
+
+/** Selects the nearest row in an adjacent generation; ties follow tree order. */
+export function moveSelectionHorizontal(
+  rows: readonly TreeRow[],
+  selectedID: SessionId | undefined,
+  delta: -1 | 1,
+): SessionId | undefined {
+  if (selectedID === undefined) return undefined
+  const current = rows.findIndex((row) => row.id === selectedID)
+  if (current < 0) return undefined
+  const selected = rows[current]!
+  const depth = selected.depth + delta
+  const related = rows.filter(
+    (row) => row.depth === depth && (delta === 1 ? row.node.parentID === selected.id : selected.node.parentID === row.id),
+  )
+  if (related.length > 0) {
+    return related.reduce(
+      (best, row) =>
+        Math.abs(rows.indexOf(row) - current) < Math.abs(rows.indexOf(best) - current) ? row : best,
+      related[0]!,
+    ).id
+  }
+  return undefined
+}

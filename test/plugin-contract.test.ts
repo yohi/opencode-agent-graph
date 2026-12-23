@@ -21,7 +21,7 @@ import {
   settleNavigation,
   summaryLines,
 } from "../src/registration.ts"
-import { cellWidth, formatRow } from "../src/presentation.ts"
+import { cellWidth, formatDetails, formatGraphRow, formatRow } from "../src/presentation.ts"
 import type { GraphNode, GraphSnapshot, TreeRow } from "../src/types.ts"
 
 type AnyObj = Record<string, any>
@@ -480,6 +480,8 @@ test("panelLayout: one owner for host-width tiers, rowWidth matches formatRow ti
   assert.equal(panelLayout(24).mode, "compact")
   assert.equal(panelLayout(39).mode, "compact")
   assert.equal(panelLayout(40).mode, "full")
+  assert.equal(panelLayout(79).mode, "full")
+  assert.equal(panelLayout(80).mode, "graph")
   assert.equal(panelLayout(Number.NaN).mode, "summary")
   assert.equal(panelLayout(-5).rowWidth, 0)
   const r: TreeRow = { ...row("a"), node: { ...node("a"), agent: "build", currentStatus: "running" } }
@@ -495,6 +497,29 @@ test("panelLayout: one owner for host-width tiers, rowWidth matches formatRow ti
     assert.ok(cellWidth(out.primary) <= w && cellWidth(out.detail!) <= w, `host ${w}: fits`)
   }
   for (const w of [24, 39]) assert.ok(cellWidth(formatRow(r, panelLayout(w).rowWidth, false).primary) <= w)
+})
+
+test("79-to-80 width transition keeps location evidence and selected detail", () => {
+  const different: TreeRow = {
+    ...row("child"),
+    depth: 2,
+    node: { ...node("child", "parent"), agent: "worker", locationRelation: "different-directory" },
+  }
+  const parent: TreeRow = {
+    ...row("parent"),
+    node: { ...node("parent"), agent: "Coordinator", locationRelation: "same-directory" },
+  }
+  const narrow = formatRow(different, panelLayout(79).rowWidth, false)
+  const wide = formatGraphRow(different, panelLayout(80).rowWidth, 2, false, parent)
+  assert.ok(wide)
+  assert.equal(panelLayout(79).mode, "full")
+  assert.equal(panelLayout(80).mode, "graph")
+  assert.equal(wide.status, narrow.status)
+  assert.match(narrow.primary, /cross-location/)
+  assert.match(`${wide.primary}\n${wide.detail ?? ""}`, /cross-location/)
+  assert.match(formatDetails(different.node, 80, false).join("\n"), /Location: different directory/)
+  assert.ok(cellWidth(wide.primary) <= 80)
+  assert.ok(wide.detail === undefined || cellWidth(wide.detail) <= 80)
 })
 
 test("asciiOption only accepts explicit true", () => {
