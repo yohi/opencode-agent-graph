@@ -168,18 +168,20 @@ export function formatAgentLabel(target: TreeRow, rows: readonly TreeRow[], asci
   for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
   const reserved = new Set(names)
   const used = new Set<string>()
+  const nextSuffix = new Map<string, number>()
   const displayNames = peers.map((row, index) => {
     const name = names[index]!
     if (counts.get(name) === 1) {
       used.add(name)
       return name
     }
-    let suffix = 1
+    let suffix = nextSuffix.get(name) ?? 1
     let candidate = `${name} (${suffix})`
     while (reserved.has(candidate) || used.has(candidate)) {
       suffix++
       candidate = `${name} (${suffix})`
     }
+    nextSuffix.set(name, suffix + 1)
     used.add(candidate)
     return candidate
   })

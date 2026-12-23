@@ -16,7 +16,7 @@ import {
   settleNavigation,
   summaryLines,
 } from "./registration.ts"
-import { flattenTree, moveSelection, moveSelectionHorizontal, resolveSelection } from "./tree.ts"
+import { flattenTree, graphIndent, moveSelection, moveSelectionHorizontal, resolveSelection } from "./tree.ts"
 import type { GraphSnapshot, SessionId } from "./types.ts"
 
 type Context = Plugin.Context
@@ -211,13 +211,24 @@ export function AgentGraphPanel(props: {
               return p === undefined ? undefined : formatParentLabel(p, rows(), props.ascii)
             }
             const agentName = () => formatAgentLabel(row, rows(), props.ascii)
-            // panelLayout owns the width tiers; rowWidth is passed unchanged to formatRow.
+            // panelLayout owns the width tiers; graph fallback subtracts its own indent.
             const text = () => {
-              if (layout().mode !== "graph") return formatRow(row, layout().rowWidth, props.ascii)
-              return (
-                formatGraphRow(row, layout().rowWidth, maxDepth(), props.ascii, parent(), parentName(), agentName()) ??
-                formatRow(row, layout().rowWidth, props.ascii, agentName())
+              if (layout().mode !== "graph")
+                return formatRow(row, layout().rowWidth, props.ascii, agentName())
+              const rowWidth = layout().rowWidth
+              const offset = graphIndent(row.depth, rowWidth, maxDepth())
+              const graph = formatGraphRow(
+                row,
+                rowWidth,
+                maxDepth(),
+                props.ascii,
+                parent(),
+                parentName(),
+                agentName(),
               )
+              if (graph !== undefined) return graph
+              const fallback = formatRow(row, Math.max(0, rowWidth - offset), props.ascii, agentName())
+              return { ...fallback, primary: `${" ".repeat(offset)}${fallback.primary}` }
             }
             return (
               <box
