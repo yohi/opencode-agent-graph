@@ -109,6 +109,8 @@ function fakeHost(version: string, route: AnyObj = { type: "session", sessionID:
       session: { message: { list() {}, sync() {} } },
     },
     options: {},
+    // A renderer with nothing focused yet, as the real one starts.
+    renderer: { currentFocusedRenderable: null as unknown, on() {}, off() {} },
   }
   const context = new Proxy(raw, {
     get(target, key) {
@@ -255,6 +257,51 @@ test("missing mandatory read or UI capability is a zero-registration no-op", () 
     assert.equal(created, 0)
     assert.equal(host.slots.length, 0)
     assert.equal(host.layers.length, 0)
+  }
+})
+
+test("the renderer focus surface is mandatory: absent or unreadable means nothing is registered", () => {
+  const breakages: Array<[string, (raw: AnyObj) => void]> = [
+    ["renderer missing", (raw) => delete raw.renderer],
+    ["renderer undefined", (raw) => (raw.renderer = undefined)],
+    ["on missing", (raw) => delete raw.renderer.on],
+    ["off missing", (raw) => delete raw.renderer.off],
+    ["focus target missing", (raw) => delete raw.renderer.currentFocusedRenderable],
+    [
+      "focus target throws",
+      (raw) =>
+        Object.defineProperty(raw.renderer, "currentFocusedRenderable", {
+          get() {
+            throw new Error("unreadable")
+          },
+        }),
+    ],
+  ]
+  for (const [name, breakIt] of breakages) {
+    const host = fakeHost("2.5.1")
+    breakIt(host.raw)
+    let created = 0
+    const cleanup = registerPlugin(host.context as never, {
+      createController: () => {
+        created++
+        return fakeController().controller
+      },
+      ...views,
+    })
+    assert.equal(cleanup, undefined, name)
+    assert.equal(created, 0, name)
+    assert.equal(host.slots.length, 0, name)
+    assert.equal(host.layers.length, 0, name)
+  }
+})
+
+test("a focused renderable or none are both normal renderer states", () => {
+  for (const current of [null, { parent: null }]) {
+    const host = fakeHost("2.5.1")
+    host.raw.renderer.currentFocusedRenderable = current
+    const cleanup = registerPlugin(host.context as never, { createController: () => fakeController().controller, ...views })
+    assert.equal(typeof cleanup, "function")
+    assert.equal(host.slots.length, 2)
   }
 })
 

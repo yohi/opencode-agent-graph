@@ -174,6 +174,7 @@ export function hasRequiredCapabilities(context: unknown): boolean {
     const panel = objectRecord(ui?.panel)
     const router = objectRecord(ui?.router)
     const keymap = objectRecord(c?.keymap)
+    const renderer = objectRecord(c?.renderer)
     return (
       typeof session?.get === "function" &&
       typeof session.list === "function" &&
@@ -187,7 +188,11 @@ export function hasRequiredCapabilities(context: unknown): boolean {
       typeof panel.current === "function" &&
       typeof router?.current === "function" &&
       typeof router.navigate === "function" &&
-      typeof keymap?.layer === "function"
+      typeof keymap?.layer === "function" &&
+      typeof renderer?.on === "function" &&
+      typeof renderer.off === "function" &&
+      // null means nothing is focused; a missing or unreadable property fails the gate.
+      renderer.currentFocusedRenderable !== undefined
     )
   } catch {
     return false
