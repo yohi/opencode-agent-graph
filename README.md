@@ -89,10 +89,11 @@ unknown), and a short model name. The marker states what the name is based on:
 last observed, and `model ?` unknown. A selected model is not evidence of the
 model actually used. A `via` line names the provider when the same model ID
 appears under different providers, and wraps a long provider name instead of
-shortening it. Long model IDs are shortened in the middle; the details box shows
-the full provider, model ID, and provenance. Every node states its running Tool
-count: `tools: ?` means unknown, not zero. Recorded elapsed time and a location
-relation other than same directory also appear below the model.
+shortening it. Long model IDs are shortened in the middle, but wrap in full when
+two different IDs in the graph would otherwise look the same. The details box
+shows the full provider, model ID, and provenance. Every node states its running
+Tool count: `tools: ?` means unknown, not zero. Recorded elapsed time and a
+location relation other than same directory also appear below the model.
 
 ## Features
 

@@ -29,12 +29,13 @@
 - 枠が入らない深い階層の行で、状態、location、Tool の状態、model の取得根拠を保持する
 - `context.renderer` の focus 用 surface を必須の Capability gate に加える
 - 長い Provider 名の `via` 行を、切り詰めずに折り返す
+- 中央省略で同じ表示になる異なるモデル ID を、省略せず折り返す
 
 ## 2. 実行したコマンドと結果
 
 | コマンド | 結果 |
 |---|---|
-| `npm test` | tests 226 / pass 226 / fail 0 / skipped 0 |
+| `npm test` | tests 227 / pass 227 / fail 0 / skipped 0 |
 | `npm run typecheck` | `tsc --noEmit` がエラー無しで終了 |
 | `git diff --check` | エラー無しで終了 |
 | `npm pack --dry-run --ignore-scripts` | total files 17 |
@@ -172,7 +173,6 @@ Composer の入力中に全幅表示になる幅まで狭めると、Host が fo
 | 通常環境の Sidebar 欠落 | 隔離環境では表示されたが、原因は未特定で解決済みではない |
 | Light theme の低コントラスト | Unknown の警告色は背景比 2.46、Idle などの灰色は 3.53。記号と文字で識別する |
 | 独自 theme | 未確認。Running に使う `diff.text.added` が緑とは限らない |
-| 長いモデル ID | 中央を省略するため、中央だけが異なる ID は Node 上で同じに見える可能性がある。Details には全体を表示する |
 | 多数の Agent | Details は Graph の下にあり、画面外になる。wheel や End でスクロールする |
 | Host の構造変化 | Host が Panel の focus 先を変えると focus の移譲が働かず、キーが効かなくなる可能性がある |
 | Sidebar の unmount | Sidebar が非表示のとき slot が unmount され、購読が解放されるか（README の「非表示の間は取得を停止」はこの前提に依存。実機未確認） |
