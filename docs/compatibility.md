@@ -116,6 +116,9 @@ focus を移すのは、次のすべてが成り立つ場合だけです。
 状態は PASS / PARTIAL / FAIL / BLOCKED / NOT_RUN のいずれかです。
 「単体・静的」は上記コマンドと検査で確認済みのもの、「runtime」は実機で確認すべきものです。
 
+runtime 列は section 1 の限定是正より前のビルドでの結果です。是正後のビルド（16 項目の
+Capability gate を含む）の load と登録は **NOT_RUN** です。
+
 | AC | 内容 | 単体・静的 | 根拠 | runtime |
 |---|---|---|---|---|
 | AC-01 | 2.5.1 で load、非対応版は no-op | PASS | `test/types.test.ts`（`supportsHost` は厳密に 2.5.1 のみ）、`test/plugin-contract.test.ts`、`npm run typecheck` | PARTIAL: 2.5.1 で load と Plugin 一覧の有効表示を確認。非対応版の no-op は NOT_RUN |
@@ -205,7 +208,7 @@ Composer の入力中に全幅表示になる幅まで狭めると、Host が fo
 2. AC-03 / AC-04: 許可済みの Root / Child / Grandchild を作り、Native の Subagents 表示と状態・モデル・経過時間を照合する。Idle と Completed を混同しない。
 3. AC-05: 再表示・再接続で loading / unknown になる。エラー誘発が未承認なら NOT_RUN のままとする。
 4. AC-06 / AC-07: 選択して Native Route に遷移する。別 Root へ切替え、他 Project の混入がないことを確認する。複数 Worktree が未承認なら NOT_RUN。
-5. AC-08: 24 / 40 columns、resize、fullscreen、閉じる操作、入力・Dialog・Composer の既存操作、unload 後の cleanup を確認する。Terminal を選択した状態で Graph を開き、Host がその選択を解除して保存すること、Graph を閉じて再度開いても自動復元されないこと、ユーザーが Terminal を再選択した後の状態を記録する。承認済み隔離環境でこの選択状態を確認できない場合、AC-08 runtime は **NOT_RUN** または **BLOCKED** とし、推測で PASS にしない。
+5. AC-08: 24 / 40 columns、resize、fullscreen、閉じる操作、入力・Dialog・Composer の既存操作、unload 後の cleanup を確認する。Terminal を選択した状態で Graph を開き、Host がその選択を解除して保存すること、Graph を閉じて再度開いても自動復元されないこと、ユーザーが Terminal を再選択した後の状態を記録する。承認済み隔離環境でこの選択状態を確認できない場合、当該サブ項目は **NOT_RUN** または **BLOCKED** とし、AC-08 runtime を PASS にしない。
 6. AC-09: Vanilla を必須とし、許可された隔離環境に既存 Plugin がある場合のみ最小の共存確認を行う。未導入なら追加せず NOT_RUN。
 7. AC-10: 追加の LLM リクエストが発生しないことを許可された観測手段で確認する。収集するのは件数と分類のみで、実データ・機密・生トレースは収集しない。
 
