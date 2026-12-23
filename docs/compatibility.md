@@ -33,7 +33,7 @@
 
 | コマンド | 結果 |
 |---|---|
-| `npm test` | tests 224 / pass 224 / fail 0 / skipped 0 |
+| `npm test` | tests 225 / pass 225 / fail 0 / skipped 0 |
 | `npm run typecheck` | `tsc --noEmit` がエラー無しで終了 |
 | `git diff --check` | エラー無しで終了 |
 | `npm pack --dry-run --ignore-scripts` | total files 17 |
@@ -119,7 +119,7 @@ focus を移すのは、次のすべてが成り立つ場合だけです。
 runtime 列は section 1 の限定是正より前のビルドでの結果です。是正後のビルド（16 項目の
 Capability gate を含む）の load と登録は **NOT_RUN** です。
 
-| AC | 内容 | 単体・静的 | 根拠 | runtime |
+| AC | 内容 | 単体・静的 | 根拠 | runtime（是正前ビルド） |
 |---|---|---|---|---|
 | AC-01 | 2.5.1 で load、非対応版は no-op | PASS | `test/types.test.ts`（`supportsHost` は厳密に 2.5.1 のみ）、`test/plugin-contract.test.ts`、`npm run typecheck` | PARTIAL: 2.5.1 で load と Plugin 一覧の有効表示を確認。非対応版の no-op は NOT_RUN |
 | AC-02 | Herdr 無しで `/agent-graph` が Panel を開く、Sidebar 追加 | PASS（契約のみ） | `test/plugin-contract.test.ts`（登録記述子・command・slot 追加） | PASS: Herdr の無い隔離環境で、slash と palette から Panel を表示。Sidebar に Summary を追加。Home では候補に出ない |
