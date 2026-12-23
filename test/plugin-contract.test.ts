@@ -11,6 +11,7 @@ import {
   closeOwnPanel,
   createOpenCommand,
   isOwnPanel,
+  keepPanelFocus,
   navigateSelected,
   navigationMessage,
   panelKeyRun,
@@ -472,6 +473,121 @@ test("panel keys require own panel + host focus + target focus", () => {
   assert.equal(panelKeysEnabled({ name: PANEL_NAME, focused: false }, true), false)
   assert.equal(panelKeysEnabled({ name: PANEL_NAME, focused: true }, false), false)
   assert.equal(panelKeysEnabled({ name: "other", focused: true }, true), false)
+})
+
+/** Host-like focus tree: screen > (composer, dialog, hostBox > slot > scrollbox). */
+function focusTree() {
+  const listeners = new Set<() => void>()
+  const renderer = {
+    currentFocusedRenderable: null as unknown,
+    on: (_event: string, listener: () => void) => void listeners.add(listener),
+    off: (_event: string, listener: () => void) => void listeners.delete(listener),
+    focus(node: unknown) {
+      this.currentFocusedRenderable = node
+      for (const listener of [...listeners]) listener()
+    },
+  }
+  const screen = { parent: null }
+  const composer = { parent: screen }
+  const dialog = { parent: screen }
+  const hostBox = { parent: screen }
+  const slot = { parent: hostBox }
+  let focusCalls = 0
+  const scrollbox = {
+    parent: slot,
+    isDestroyed: false,
+    focus() {
+      focusCalls++
+      renderer.focus(scrollbox)
+    },
+  }
+  return {
+    renderer,
+    listeners,
+    composer,
+    dialog,
+    hostBox,
+    slot,
+    scrollbox,
+    get focusCalls() {
+      return focusCalls
+    },
+  }
+}
+
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+test("panel focus: the Host focusing a box around our scrollbox is handed down to it, once per event", async () => {
+  const tree = focusTree()
+  const input = { name: PANEL_NAME, focused: true }
+  keepPanelFocus(tree.renderer, "focused_renderable", () => input, () => tree.scrollbox)
+  // Pane key / click, fullscreen and narrow resize all end with the Host focusing its own container.
+  for (const [index, container] of [tree.hostBox, tree.slot, tree.hostBox].entries()) {
+    tree.renderer.focus(container)
+    await settled()
+    assert.equal(tree.renderer.currentFocusedRenderable, tree.scrollbox)
+    assert.equal(tree.focusCalls, index + 1)
+  }
+})
+
+test("panel focus: composer, dialogs, other panels and an unfocused panel are never taken over", async () => {
+  const tree = focusTree()
+  const input = { name: PANEL_NAME, focused: true }
+  const keeper = keepPanelFocus(tree.renderer, "focused_renderable", () => input, () => tree.scrollbox)
+  for (const elsewhere of [tree.composer, tree.dialog, null]) {
+    tree.renderer.focus(elsewhere)
+    await settled()
+    assert.equal(tree.renderer.currentFocusedRenderable, elsewhere)
+  }
+  for (const state of [{ name: PANEL_NAME, focused: false }, { name: "other.panel", focused: true }]) {
+    Object.assign(input, state)
+    tree.renderer.focus(tree.hostBox)
+    keeper.check()
+    await settled()
+    assert.equal(tree.renderer.currentFocusedRenderable, tree.hostBox)
+  }
+  assert.equal(tree.focusCalls, 0)
+})
+
+test("panel focus: a later check covers focus that landed before the Host reported it", async () => {
+  const tree = focusTree()
+  const input = { name: PANEL_NAME, focused: false }
+  const keeper = keepPanelFocus(tree.renderer, "focused_renderable", () => input, () => tree.scrollbox)
+  tree.renderer.focus(tree.hostBox)
+  await settled()
+  input.focused = true
+  keeper.check()
+  await settled()
+  assert.equal(tree.focusCalls, 1)
+})
+
+test("panel focus: dispose removes the listener and cancels pending work; keys stay disabled", async () => {
+  const tree = focusTree()
+  const input = { name: PANEL_NAME, focused: true }
+  const keeper = keepPanelFocus(tree.renderer, "focused_renderable", () => input, () => tree.scrollbox)
+  tree.renderer.focus(tree.hostBox)
+  keeper.dispose()
+  await settled()
+  tree.renderer.focus(tree.hostBox)
+  keeper.check()
+  await settled()
+  assert.equal(tree.focusCalls, 0)
+  assert.equal(tree.listeners.size, 0)
+  assert.equal(panelKeysEnabled(input, tree.renderer.currentFocusedRenderable === tree.scrollbox), false)
+})
+
+test("panel focus: a destroyed or missing target is left alone", async () => {
+  const tree = focusTree()
+  const input = { name: PANEL_NAME, focused: true }
+  let target: typeof tree.scrollbox | undefined
+  keepPanelFocus(tree.renderer, "focused_renderable", () => input, () => target)
+  tree.renderer.focus(tree.hostBox)
+  await settled()
+  target = tree.scrollbox
+  tree.scrollbox.isDestroyed = true
+  tree.renderer.focus(tree.hostBox)
+  await settled()
+  assert.equal(tree.focusCalls, 0)
 })
 
 test("panelLayout: one owner for host-width tiers, rowWidth matches formatRow tiers", () => {

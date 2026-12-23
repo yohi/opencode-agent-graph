@@ -2,12 +2,14 @@
 
 [日本語](README.ja.md)
 
-A read-only TUI plugin that shows the parent-child session tree and activity
+A read-only TUI plugin that shows the parent-child session graph and activity
 summary for agents under the same Root Session in OpenCode 2.5.1.
 
-> **MVP — runtime not verified.** Unit tests and type checking have been run.
-> Loading, rendering, and keyboard behavior in a live OpenCode host have not
-> been verified. See the [compatibility and acceptance record](docs/compatibility.md).
+> **MVP — runtime partially verified.** Panel rendering, keyboard focus, and
+> navigation were checked in an isolated OpenCode 2.5.1 TypeScript TUI with
+> synthetic sessions and a local package build. Some items, including observed
+> Running and Unknown states, remain unverified. See the
+> [compatibility and acceptance record](docs/compatibility.md).
 
 ## Quick Start
 
@@ -21,12 +23,71 @@ installation as an OpenCode 2.5.1 TUI plugin, following the
 The plugin ID is `opencode-agent-graph`; its package entry is `./tui`.
 
 Open a session and run `/agent-graph`, or choose **Agent Graph: open session
-tree** from the command palette. The Native Panel shows the session graph,
-with a wide, generation-oriented layout when space allows and a compact tree
-at narrower widths. The selected agent's details are shown inline below its row.
-With the panel focused, use the arrow keys to select a session, `Enter` to
-navigate to it, and `f` to toggle fullscreen. Host controls handle closing,
-Escape, and resizing.
+tree** from the command palette.
+
+## Usage
+
+The Native Panel combines a graph of agent nodes with a separate
+**Selected Agent** details box below it. The selected node is highlighted.
+
+```text
+Agent Graph / Wide
+0 running · 4 idle · 0 unknown
+┌──────────────────────┐    ┌──────────────────────┐    ┌──────────────────────┐
+│ build                │─┬──│ explore              │────│ grand                │
+│ ○ idle               │ │  │ ○ idle               │    │ ○ idle               │
+│ sel: synthetic-model │ │  │ sel: synthetic-model │    │ sel: synthetic-model │
+└──────────────────────┘ │  └──────────────────────┘    └──────────────────────┘
+                         │  ┌──────────────────────┐
+                         └──│ review               │
+                            │ ○ idle               │
+                            │ model ?              │
+                            └──────────────────────┘
+┌─Selected Agent──────────────────────────────────────────────────────────────────┐
+│ Agent: build · idle                                                             │
+│ Model: [selected] acceptance/synthetic-model                                    │
+│ Parent: root                                                                    │
+│ Location: same directory                                                        │
+│ Elapsed: unknown                                                                │
+│ tools: ?                                                                        │
+└─────────────────────────────────────────────────────────────────────────────────┘
+↑↓/←→ select · Enter session · f full
+```
+
+*Example rendered from synthetic sessions.*
+
+With the panel focused:
+
+| Key | Action |
+| --- | --- |
+| Up / Down | Select the previous or next agent |
+| Left / Right | Select the parent or a child |
+| `Enter` | Verify the selected session and navigate to it |
+| `f` | Toggle fullscreen |
+
+Host controls handle closing, Escape, and resizing.
+
+The layout follows the width of the panel, not of the terminal:
+
+| Panel width (cells) | Layout |
+| --- | --- |
+| 80 or more | Wide: generations in columns from left to right, or vertical if they do not fit |
+| 40–79 | Vertical: indented nodes with connectors |
+| 24–39 | Compact vertical nodes |
+| Under 24 | Summary counts only |
+
+If boxed nodes cannot fit, such as in a very deep hierarchy, the panel shows a
+compact text tree instead.
+
+Each node shows the agent name, its status (`●` running, `○` idle, `?`
+unknown), and a short model name. The marker states what the name is based on:
+`sel:` selected for the session, `cur:` observed in the current run, `last:`
+last observed, and `model ?` unknown. A selected model is not evidence of the
+model actually used. A `via` line names the provider when the same model ID
+appears under different providers. Long model IDs are shortened in the middle;
+the details box shows the full provider, model ID, and provenance. Recorded
+elapsed time, running Tool count, and a location relation other than same
+directory appear as extra node lines.
 
 ## Features
 
@@ -34,18 +95,21 @@ Escape, and resizing.
   replacing existing Sidebar content.
 - Shows explicit session-parent relationships; this is not a task dependency
   graph (DAG).
-- Shows parent-to-child generations horizontally in wide panels and keeps a
-  compact vertical tree at narrower widths.
-- Wide graph rows retain each agent's state, model provenance, and location
-  relation; selected details distinguish same, different, and unknown locations.
-- Shows the selected agent's model, status, elapsed time, parent, and observed
-  Tool information when available.
+- Draws each agent as a boxed node and connects only verified direct
+  parent-child pairs.
+- Adapts from a wide, generation-by-generation graph to vertical, compact, and
+  summary views.
+- Keeps the selection by session as data and panel size change.
+- Shows the selected agent's model, status, last outcome, elapsed time, parent,
+  location relation, and observed Tool information when available. The location
+  relation distinguishes same, different, and unknown.
 - Distinguishes observed activity from unknown or stale data.
 - Has no required Herdr, Justice, Freedom, or tui-compact dependency.
 
 ## Configuration
 
-Set `ascii` to `true` to render tree connectors and symbols using ASCII only.
+Set `ascii` to `true` to render borders, connectors, and symbols using ASCII
+only.
 
 ## Constraints and Status
 
@@ -58,8 +122,8 @@ Set `ascii` to `true` to render tree connectors and symbols using ASCII only.
   persistence.
 - Prompts, reasoning or text, tool inputs or outputs, titles, descriptions,
   and paths are not displayed or stored.
-- Live Host acceptance and untested plugin combinations remain unverified;
-  unit and static checks do not imply runtime acceptance.
+- Runtime acceptance is partial, and untested plugin combinations remain
+  unverified; unit and static checks do not imply runtime acceptance.
 
 Detailed behavior and acceptance status are recorded in
 [compatibility and acceptance](docs/compatibility.md) and the

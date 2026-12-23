@@ -280,6 +280,29 @@ test("formatDetails shows selected agent evidence, unknowns, and bounded sanitiz
   assert.ok(unknown.some((line) => line.includes("tools: ?")))
 })
 
+test("formatDetails reports a recorded last outcome for a non-idle agent only when evidence exists", () => {
+  const retried = formatDetails(mk({ currentStatus: "running", lastOutcome: "failed" }).node, 80, false)
+  assert.ok(retried.includes("Last outcome: failed"))
+  for (const extra of [{ currentStatus: "running" }, { currentStatus: "idle", lastOutcome: "failed" }] as const) {
+    assert.ok(!formatDetails(mk(extra).node, 80, false).join("\n").includes("Last outcome"))
+  }
+})
+
+test("formatDetails wraps a long model so provider, name and provenance stay complete", () => {
+  const node = mk({
+    modelProvenance: "last-observed",
+    observedModel: { providerID: "provider-name", modelID: "a-very-long-model-identifier-20260101" },
+  }).node
+  for (const width of [19, 30, 40]) {
+    const details = formatDetails(node, width, false)
+    assert.ok(details.every((line) => cellWidth(line) <= width))
+    const model = details.slice(details.findIndex((l) => l.startsWith("Model:")), details.findIndex((l) => l.startsWith("Parent:")))
+    assert.match(model[0]!, /^Model: \[last\]/)
+    assert.equal(model.slice(1).map((l) => l.trim()).join(""), "provider-name/a-very-long-model-identifier-20260101")
+  }
+  assert.ok(formatDetails(node, 120, false).includes("Model: [last] provider-name/a-very-long-model-identifier-20260101"))
+})
+
 test("formatGraphRow preserves evidence and displays only verified parent-child links", () => {
   const root = mk(
     {
