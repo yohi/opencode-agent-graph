@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.4.0](https://github.com/yohi/opencode-agent-graph/compare/v0.3.0...v0.4.0) (2026-12-23)
+
+
+### Features
+
+* Hybrid Agent Graphの実装とPanel Focusの改善 ([ac6c0fe](https://github.com/yohi/opencode-agent-graph/commit/ac6c0feb69d7248a29583f245b52232cd86b5407))
+* **tui:** Hybrid Agent Graphの描画改善とFocus是正 ([513bf23](https://github.com/yohi/opencode-agent-graph/commit/513bf2375e3a976c2a58c868cb09964fd958d1b7))
+
+
+### Bug Fixes
+
+* **tui:** Agent NodeでToolの不明と0件を区別 ([9897f28](https://github.com/yohi/opencode-agent-graph/commit/9897f28f10915ff21ca2e87cc2e1b68d7a2343b8))
+* **tui:** focus用のrenderer surfaceを必須Capabilityに追加 ([0c49e9d](https://github.com/yohi/opencode-agent-graph/commit/0c49e9d02611c69fcb284d940a79f9a64476e04a))
+* **tui:** outcomeのないStatusを分割しない ([5802d98](https://github.com/yohi/opencode-agent-graph/commit/5802d9853de5547b47fdf1a76849748bbae486ab))
+* **tui:** 同じ表示になる異なるモデルIDを折り返す ([54b78cd](https://github.com/yohi/opencode-agent-graph/commit/54b78cd9041157b24ab9baa3c63f4e4f1ad703f9))
+* **tui:** 深い階層の文字表示で状態とTool情報を保持 ([f4939c1](https://github.com/yohi/opencode-agent-graph/commit/f4939c1a3f1bef5a07c64bd31073f79c5fe2e3f9))
+* **tui:** 長いProvider名を切り詰めずに折り返す ([81e9df0](https://github.com/yohi/opencode-agent-graph/commit/81e9df0d4013048be6a12afb54e73c80d9ee2d7f))
+
 ## [0.3.0](https://github.com/yohi/opencode-agent-graph/compare/v0.2.1...v0.3.0) (2026-12-23)
 
 
