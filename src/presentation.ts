@@ -82,8 +82,9 @@ function prefix(row: TreeRow, ascii: boolean): string {
 export function treeLead(row: TreeRow, width: number, ascii: boolean): string {
   const full = prefix(row, ascii)
   if (cellWidth(full) <= width) return full
-  const connector = row.isLast ? (ascii ? "`-- " : "\u2514\u2500 ") : ascii ? "+-- " : "\u251c\u2500 "
-  return `${ascii ? "..." : "\u2026"}${row.depth} ${connector}`
+  const elbow = ascii ? "`-- " : "\u2514\u2500 "
+  const tee = ascii ? "+-- " : "\u251c\u2500 "
+  return `${ascii ? "..." : "\u2026"}${row.depth} ${row.isLast ? elbow : tee}`
 }
 
 function statusText(node: GraphNode): string {

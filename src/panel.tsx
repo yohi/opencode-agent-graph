@@ -289,15 +289,15 @@ export function AgentGraphPanel(props: {
         backgroundColor={isSelected() ? theme().background.selection : "transparent"}
       >
         <Index each={lines()}>
-          {(line, i) => (
-            <text
-              fg={isSelected() ? theme().text.selection : i === 0 ? theme().text.base : theme().text.muted}
-              wrapMode="none"
-              truncate
-            >
-              {line()}
-            </text>
-          )}
+          {(line, i) => {
+            // The first line names the agent; the rest are its evidence.
+            const plain = () => (i === 0 ? theme().text.base : theme().text.muted)
+            return (
+              <text fg={isSelected() ? theme().text.selection : plain()} wrapMode="none" truncate>
+                {line()}
+              </text>
+            )
+          }}
         </Index>
       </box>
     )
