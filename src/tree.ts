@@ -92,8 +92,10 @@ export function moveSelectionHorizontal(
     (row) => row.depth === depth && (delta === 1 ? row.node.parentID === selected.id : selected.node.parentID === row.id),
   )
   if (related.length > 0) {
-    return related.reduce((best, row) =>
-      Math.abs(rows.indexOf(row) - current) < Math.abs(rows.indexOf(best) - current) ? row : best,
+    return related.reduce(
+      (best, row) =>
+        Math.abs(rows.indexOf(row) - current) < Math.abs(rows.indexOf(best) - current) ? row : best,
+      related[0]!,
     ).id
   }
   return undefined
