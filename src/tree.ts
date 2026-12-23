@@ -72,7 +72,15 @@ export function moveSelection(
 
 /** Horizontal offset for a generation column, bounded by the final terminal cell. */
 export function graphIndent(depth: number, width: number, maxDepth: number): number {
-  if (!Number.isFinite(depth) || !Number.isFinite(width) || width <= 43 || depth <= 0 || maxDepth <= 0) return 0
+  if (
+    !Number.isFinite(depth) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(maxDepth) ||
+    width <= 43 ||
+    depth <= 0 ||
+    maxDepth <= 0
+  )
+    return 0
   const columns = Math.min(24, Math.floor((Math.floor(width) - 43) / Math.max(1, Math.floor(maxDepth))))
   return Math.min(Math.floor(depth) * columns, Math.floor(width) - 1)
 }

@@ -198,7 +198,7 @@ export function formatRow(
   agentName?: string,
 ): { primary: string; detail?: string; status: string } {
   const node = row.node
-  const agent = agentName ?? (label(node.agent ?? "", ascii) || "agent")
+  const agent = label(agentName ?? node.agent ?? "", ascii) || "agent"
   const head = prefix(row, ascii) + agent
   const status = statusText(node)
   if (width < 24) return { primary: truncate(head, width, ascii), status }
@@ -252,8 +252,9 @@ export function formatGraphRow(
   const contentWidth = Math.max(0, panelWidth - offset - connectorWidth)
   if (contentWidth < 24) return undefined
   const flat = { ...row, depth: 0, ancestorContinues: [] }
-  const content = formatRow(flat, contentWidth, ascii, agentName)
-  if (agentName !== undefined && !content.primary.includes(agentName)) return undefined
+  const normalizedAgentName = label(agentName ?? row.node.agent ?? "", ascii) || "agent"
+  const content = formatRow(flat, contentWidth, ascii, normalizedAgentName)
+  if (agentName !== undefined && !content.primary.includes(normalizedAgentName)) return undefined
   const model = modelText(row.node, ascii)
   const detail = `Location: ${graphLocationText(row.node.locationRelation)}${
     ascii ? " | Model: " : " \u00b7 Model: "

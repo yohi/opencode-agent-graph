@@ -108,6 +108,7 @@ test("graphIndent advances by depth while keeping every node inside the panel wi
   assert.ok(80 - graphIndent(16, 80, 16) - 3 >= 40)
   assert.equal(graphIndent(16, 24, 16), 0)
   assert.equal(graphIndent(1, 0, 1), 0)
+  assert.equal(graphIndent(1, 80, Number.NaN), 0)
 })
 
 test("moveSelectionHorizontal chooses the nearest node in the adjacent generation", () => {

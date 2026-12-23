@@ -155,6 +155,29 @@ test("formatRow sanitizes labels and connectors have ascii fallback", () => {
   assert.ok(formatRow(mk({}, 1, true, [false]), 60, false).primary.includes("└"))
 })
 
+test("formatRow sanitizes supplied agent names and falls back for empty names", () => {
+  const row = mk({ agent: "node-agent" })
+  const sanitized = formatRow(row, 80, true, "\x1b[31mcafé\u202e")
+  const fallback = formatRow(row, 80, true, "")
+
+  assert.ok(!/[^\x20-\x7e]/.test(sanitized.primary))
+  assert.ok(!sanitized.primary.includes("\x1b"))
+  assert.ok(sanitized.primary.includes("caf?"))
+  assert.ok(fallback.primary.includes("agent"))
+})
+
+test("formatGraphRow sanitizes supplied agent names and falls back for empty names", () => {
+  const row = mk({ agent: "node-agent" })
+  const sanitized = formatGraphRow(row, 80, 2, true, undefined, undefined, "\x1b[31mcafé\u202e")
+  const fallback = formatGraphRow(row, 80, 2, true, undefined, undefined, "")
+
+  assert.ok(sanitized)
+  assert.ok(!/[^\x20-\x7e]/.test(sanitized.primary))
+  assert.ok(!sanitized.primary.includes("\x1b"))
+  assert.ok(sanitized.primary.includes("caf?"))
+  assert.ok(fallback?.primary.includes("agent"))
+})
+
 test("canHandlePanelKey only when all true", () => {
   for (let i = 0; i < 16; i++) {
     const [a, b, c, d] = [!!(i & 1), !!(i & 2), !!(i & 4), !!(i & 8)]

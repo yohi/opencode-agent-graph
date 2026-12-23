@@ -23,7 +23,7 @@ The plugin ID is `opencode-agent-graph`; its package entry is `./tui`.
 Open a session and run `/agent-graph`, or choose **Agent Graph: open session
 tree** from the command palette. The Native Panel shows the session graph,
 with a wide, generation-oriented layout when space allows and a compact tree
-at narrower widths. The selected agent's details are shown below the graph.
+at narrower widths. The selected agent's details are shown inline below its row.
 With the panel focused, use the arrow keys to select a session, `Enter` to
 navigate to it, and `f` to toggle fullscreen. Host controls handle closing,
 Escape, and resizing.
