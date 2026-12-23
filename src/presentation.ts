@@ -155,30 +155,64 @@ function locationText(relation: GraphNode["locationRelation"]): string {
   return "unknown"
 }
 
-export function formatParentLabel(parent: TreeRow, rows: readonly TreeRow[], ascii: boolean): string {
-  const name = label(parent.node.agent ?? "", ascii) || "agent"
-  const sameName = rows.filter((row) => row.depth === parent.depth && (label(row.node.agent ?? "", ascii) || "agent") === name)
-  if (sameName.length < 2) return name
-  return `${name} (${sameName.findIndex((row) => row.id === parent.id) + 1})`
+function graphLocationText(relation: GraphNode["locationRelation"]): string {
+  if (relation === "same-directory") return "same directory"
+  if (relation === "different-directory") return "cross-location"
+  return "unknown"
 }
 
-export function formatRow(row: TreeRow, width: number, ascii: boolean): { primary: string; detail?: string } {
+export function formatAgentLabel(target: TreeRow, rows: readonly TreeRow[], ascii: boolean): string {
+  const peers = rows.filter((row) => row.depth === target.depth)
+  const names = peers.map((row) => label(row.node.agent ?? "", ascii) || "agent")
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const reserved = new Set(names)
+  const used = new Set<string>()
+  const displayNames = peers.map((row, index) => {
+    const name = names[index]!
+    if (counts.get(name) === 1) {
+      used.add(name)
+      return name
+    }
+    let suffix = 1
+    let candidate = `${name} (${suffix})`
+    while (reserved.has(candidate) || used.has(candidate)) {
+      suffix++
+      candidate = `${name} (${suffix})`
+    }
+    used.add(candidate)
+    return candidate
+  })
+  const index = peers.findIndex((row) => row.id === target.id)
+  return index < 0 ? label(target.node.agent ?? "", ascii) || "agent" : displayNames[index]!
+}
+
+export function formatParentLabel(parent: TreeRow, rows: readonly TreeRow[], ascii: boolean): string {
+  return formatAgentLabel(parent, rows, ascii)
+}
+
+export function formatRow(
+  row: TreeRow,
+  width: number,
+  ascii: boolean,
+  agentName?: string,
+): { primary: string; detail?: string; status: string } {
   const node = row.node
-  const agent = label(node.agent ?? "", ascii) || "agent"
+  const agent = agentName ?? (label(node.agent ?? "", ascii) || "agent")
   const head = prefix(row, ascii) + agent
-  if (width < 24) return { primary: truncate(head, width, ascii) }
+  const status = statusText(node)
+  if (width < 24) return { primary: truncate(head, width, ascii), status }
   const relation =
     node.locationRelation === "different-directory"
       ? "cross-location"
       : node.locationRelation === "unknown"
         ? "location unknown"
         : ""
-  const status = statusText(node)
   const primary =
     width < 40
       ? compactPrimary(row, agent, status, width, ascii)
       : truncate(`${prefix(row, ascii)}${relation ? `${relation} ` : ""}${agent} ${status}`, width, ascii)
-  if (width < 40) return { primary }
+  if (width < 40) return { primary, status }
   const toolStatus = node.runningToolCount === undefined ? "tools: ?" : `tools: ${node.runningToolCount} running`
   const tools = node.tools.slice(0, 3).map((t) => label(t.name, ascii))
   const toolNames = tools.join(",")
@@ -193,7 +227,7 @@ export function formatRow(row: TreeRow, width: number, ascii: boolean): { primar
   const contextBudget = Math.max(0, width - cellWidth(toolSection) - cellWidth(separator))
   const shownContext = truncate(context.join(separator), contextBudget, ascii)
   const detail = shownContext ? `${toolSection}${separator}${shownContext}` : toolSection
-  return { primary, detail: truncate(detail, width, ascii) }
+  return { primary, detail: truncate(detail, width, ascii), status }
 }
 
 export function formatGraphRow(
@@ -203,7 +237,8 @@ export function formatGraphRow(
   ascii: boolean,
   parent?: TreeRow,
   parentAgent?: string,
-): { primary: string; detail?: string } | undefined {
+  agentName?: string,
+): { primary: string; detail?: string; status: string } | undefined {
   const panelWidth = Math.max(0, Math.floor(width))
   if (row.depth > 0 && (parent === undefined || parent.id !== row.node.parentID)) return undefined
   const offset = graphIndent(row.depth, panelWidth, maxDepth)
@@ -217,13 +252,14 @@ export function formatGraphRow(
   const contentWidth = Math.max(0, panelWidth - offset - connectorWidth)
   if (contentWidth < 24) return undefined
   const flat = { ...row, depth: 0, ancestorContinues: [] }
-  const content = formatRow(flat, contentWidth, ascii)
+  const content = formatRow(flat, contentWidth, ascii, agentName)
   const model = modelText(row.node, ascii)
-  const detail = `Location: ${locationText(row.node.locationRelation)}${
+  const detail = `Location: ${graphLocationText(row.node.locationRelation)}${
     ascii ? " | Model: " : " \u00b7 Model: "
   }${model}`
   return {
     primary: `${" ".repeat(offset)}${connector}${content.primary}`,
     detail: truncate(detail, panelWidth, ascii),
+    status: content.status,
   }
 }

@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from
 import type { Plugin } from "@opencode/plugin/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { Controller } from "./controller.ts"
-import { formatDetails, formatGraphRow, formatParentLabel, formatRow } from "./presentation.ts"
+import { formatAgentLabel, formatDetails, formatGraphRow, formatParentLabel, formatRow } from "./presentation.ts"
 import {
   PANEL_NAME,
   captureNavigation,
@@ -210,12 +210,13 @@ export function AgentGraphPanel(props: {
               const p = parent()
               return p === undefined ? undefined : formatParentLabel(p, rows(), props.ascii)
             }
+            const agentName = () => formatAgentLabel(row, rows(), props.ascii)
             // panelLayout owns the width tiers; rowWidth is passed unchanged to formatRow.
             const text = () => {
               if (layout().mode !== "graph") return formatRow(row, layout().rowWidth, props.ascii)
               return (
-                formatGraphRow(row, layout().rowWidth, maxDepth(), props.ascii, parent(), parentName()) ??
-                formatRow(row, layout().rowWidth, props.ascii)
+                formatGraphRow(row, layout().rowWidth, maxDepth(), props.ascii, parent(), parentName(), agentName()) ??
+                formatRow(row, layout().rowWidth, props.ascii, agentName())
               )
             }
             return (
@@ -227,6 +228,11 @@ export function AgentGraphPanel(props: {
                 <text fg={isSelected() ? theme().text.selection : theme().text.base} wrapMode="none" truncate>
                   {text().primary}
                 </text>
+                <Show when={layout().mode === "graph"}>
+                  <text fg={theme().text.muted} wrapMode="none" truncate>
+                    {`Status: ${text().status}`}
+                  </text>
+                </Show>
                 <Show when={text().detail}>
                   <text fg={theme().text.muted} wrapMode="none" truncate>
                     {text().detail ?? ""}

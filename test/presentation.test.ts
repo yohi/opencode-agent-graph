@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {
   canHandlePanelKey,
   cellWidth,
+  formatAgentLabel,
   formatDetails,
   formatGraphRow,
   formatParentLabel,
@@ -322,13 +323,14 @@ test("formatGraphRow preserves evidence and displays only verified parent-child 
   assert.equal(leftParentLabel, "worker (1)")
   assert.equal(rightParentLabel, "worker (2)")
   const graph = (row: TreeRow, parent?: TreeRow, ascii = false, parentLabel?: string) =>
-    (formatGraphRow as unknown as (...args: unknown[]) => { primary: string; detail?: string })(
+    (formatGraphRow as unknown as (...args: unknown[]) => { primary: string; detail?: string; status: string })(
       row,
       100,
       2,
       ascii,
       parent,
       parentLabel,
+      formatAgentLabel(row, [root, left, right, grandchild, otherGrandchild], ascii),
     )
 
   const rootView = graph(root)
@@ -337,10 +339,15 @@ test("formatGraphRow preserves evidence and displays only verified parent-child 
   const grandchildView = graph(grandchild, left, false, leftParentLabel)
   const otherGrandchildView = graph(otherGrandchild, right, false, rightParentLabel)
   assert.match(rootView.primary, /Coordinator.*idle/)
+  assert.equal(rootView.status, "idle")
   assert.match(rootView.detail ?? "", /selected.*openai\/root-model/)
   assert.match(leftView.primary, /Coordinator.*worker.*running/)
+  assert.equal(leftView.status, "running")
+  assert.match(leftView.primary, /worker \(1\)/)
   assert.match(leftView.detail ?? "", /current.*anthropic\/model-a/)
   assert.match(rightView.primary, /Coordinator.*worker.*unknown/)
+  assert.equal(rightView.status, "unknown")
+  assert.match(rightView.primary, /worker \(2\)/)
   assert.match(rightView.detail ?? "", /selected.*google\/model-b/)
   assert.match(grandchildView.primary, /worker \(1\).*grandchild.*idle/)
   assert.match(grandchildView.detail ?? "", /unknown.*model \?/)
@@ -362,6 +369,119 @@ test("formatGraphRow preserves evidence and displays only verified parent-child 
   assert.match(ascii.primary, /Coordinator.*worker.*running/)
   assert.match(ascii.detail ?? "", /current.*anthropic\/model-a/)
   assert.ok(!/[^\x20-\x7e]/.test(ascii.primary + (ascii.detail ?? "")))
+})
+
+test("wide graph keeps unselected status and matching duplicate labels within width", () => {
+  const rows = [
+    mk(
+      {
+        id: "root",
+        agent: "Coordinator",
+        currentStatus: "idle",
+        selectedModel: { providerID: "openai", modelID: "root-model" },
+        modelProvenance: "selected",
+        locationRelation: "same-directory",
+      },
+    ),
+    mk(
+      {
+        id: "parent-a",
+        parentID: "root",
+        agent: "worker",
+        currentStatus: "running",
+        modelProvenance: "unknown",
+        locationRelation: "same-directory",
+      },
+      1,
+      false,
+      [false],
+    ),
+    mk(
+      {
+        id: "parent-b",
+        parentID: "root",
+        agent: "worker",
+        currentStatus: "unknown",
+        modelProvenance: "unknown",
+        locationRelation: "unknown",
+      },
+      1,
+      true,
+      [false],
+    ),
+    mk(
+      {
+        id: "child-a",
+        parentID: "parent-a",
+        agent: "a".repeat(45),
+        currentStatus: "running",
+        observedModel: { providerID: "anthropic", modelID: "model-a" },
+        modelProvenance: "current-observed",
+        locationRelation: "different-directory",
+      },
+      2,
+      false,
+      [false, false],
+    ),
+    mk(
+      {
+        id: "child-b",
+        parentID: "parent-b",
+        agent: "b".repeat(45),
+        currentStatus: "idle",
+        lastOutcome: "failed",
+        selectedModel: { providerID: "google", modelID: "model-b" },
+        modelProvenance: "selected",
+        locationRelation: "unknown",
+      },
+      2,
+      true,
+      [false, false],
+    ),
+  ]
+  const parentA = formatParentLabel(rows[1]!, rows, false)
+  const parentB = formatParentLabel(rows[2]!, rows, false)
+  assert.notEqual(parentA, parentB)
+
+  for (const width of [79, 80, 120]) {
+    for (const [row, parent, label, status, model, location] of [
+      [rows[1]!, rows[0]!, "Coordinator", "running", "model ?", "Location: same directory"],
+      [rows[2]!, rows[0]!, "Coordinator", "unknown", "model ?", "Location: unknown"],
+      [rows[3]!, rows[1]!, parentA, "running", "anthropic/model-a", "cross-location"],
+      [rows[4]!, rows[2]!, parentB, "idle (failed)", "google/model-b", "Location: unknown"],
+    ] as const) {
+      const view = formatGraphRow(row, width, 2, false, parent, label)!
+      assert.ok(cellWidth(view.primary) <= width)
+      assert.ok(view.detail !== undefined && cellWidth(view.detail) <= width)
+      assert.equal(view.status, status)
+      assert.match(view.primary, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+      assert.match(`${view.detail}`, new RegExp(model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+      assert.match(`${view.detail}`, new RegExp(location))
+      assert.ok(!view.primary.includes(row.id) && !view.detail?.includes(row.id))
+    }
+  }
+})
+
+test("parent labels disambiguate original names and ASCII-collapsed names", () => {
+  const rows = [
+    mk({ id: "worker-a", agent: "worker" }, 1),
+    mk({ id: "worker-b", agent: "worker" }, 1),
+    mk({ id: "literal", agent: "worker (1)" }, 1),
+    mk({ id: "unicode-a", agent: "wörker" }, 1),
+    mk({ id: "ascii-a", agent: "w?rker" }, 1),
+  ]
+  const labels = rows.map((row) => formatParentLabel(row, rows, false))
+  assert.equal(new Set(labels).size, labels.length)
+  assert.ok(labels.includes("worker (1)"))
+  assert.ok(labels.includes("worker (2)"))
+  assert.ok(labels.includes("worker (3)"))
+  assert.equal(formatAgentLabel(rows[0]!, rows, false), labels[0])
+
+  const asciiLabels = rows.map((row) => formatParentLabel(row, rows, true))
+  assert.equal(new Set(asciiLabels).size, asciiLabels.length)
+  assert.notEqual(asciiLabels[3], asciiLabels[4])
+  assert.equal(formatAgentLabel(rows[3]!, rows, true), asciiLabels[3])
+  assert.ok(asciiLabels.every((value) => /^[\x20-\x7e]+$/.test(value)))
 })
 
 test("formatGraphRow lays generations out horizontally without exceeding panel width", () => {
