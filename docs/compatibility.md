@@ -28,12 +28,13 @@
 - 枠付き Node と文字の Tree で、Tool の不明（`tools: ?`）と確認済み 0 件を区別する
 - 枠が入らない深い階層の行で、状態、location、Tool の状態、model の取得根拠を保持する
 - `context.renderer` の focus 用 surface を必須の Capability gate に加える
+- 長い Provider 名の `via` 行を、切り詰めずに折り返す
 
 ## 2. 実行したコマンドと結果
 
 | コマンド | 結果 |
 |---|---|
-| `npm test` | tests 225 / pass 225 / fail 0 / skipped 0 |
+| `npm test` | tests 226 / pass 226 / fail 0 / skipped 0 |
 | `npm run typecheck` | `tsc --noEmit` がエラー無しで終了 |
 | `git diff --check` | エラー無しで終了 |
 | `npm pack --dry-run --ignore-scripts` | total files 17 |
