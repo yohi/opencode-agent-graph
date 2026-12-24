@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/yohi/opencode-agent-graph/compare/v0.5.0...v0.6.0) (2026-12-24)
+
+
+### Features
+
+* グラフ表示を左右中央に配置 ([5b538ca](https://github.com/yohi/opencode-agent-graph/commit/5b538ca7339d17b48eff596ec5c803b80360c441))
+* グラフ表示を左右中央に配置 ([3c90a9e](https://github.com/yohi/opencode-agent-graph/commit/3c90a9ee0ead5952afc945aa45fdac3bd92f154a))
+
+
+### Bug Fixes
+
+* 空の接続線行を維持 ([09e2aa0](https://github.com/yohi/opencode-agent-graph/commit/09e2aa024217df6fb1dfc569c3128693eb6609c5))
+
 ## [0.5.0](https://github.com/yohi/opencode-agent-graph/compare/v0.4.0...v0.5.0) (2026-12-24)
 
 
