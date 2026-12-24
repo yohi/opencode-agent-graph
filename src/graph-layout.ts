@@ -152,6 +152,18 @@ function assemble(
   }
 }
 
+/** Centers a graph plan in the drawable panel width without changing its internal geometry. */
+function centerPlan(plan: GraphPlan, available: number): GraphPlan {
+  const offset = Math.floor(Math.max(0, available - plan.width) / 2)
+  if (offset === 0) return plan
+  return {
+    ...plan,
+    width: Math.max(plan.width + offset, available),
+    nodes: plan.nodes.map((node) => ({ ...node, x: node.x + offset })),
+    connectors: plan.connectors.map((line) => (line.length === 0 ? "" : `${" ".repeat(offset)}${line}`)),
+  }
+}
+
 /** Row indexes of each node's direct children, one generation below it. */
 function childIndexes(rows: readonly TreeRow[]): number[][] {
   const byID = new Map(rows.map((row, i) => [row.id, i]))
@@ -279,7 +291,8 @@ export function planGraph(rows: readonly TreeRow[], width: number, ascii: boolea
   const available = rowWidth - 1
   const titles = rows.map((row) => formatAgentLabel(row, rows, ascii))
   const wide = mode === "graph" ? planWide(rows, titles, available, ascii) : undefined
-  return wide ?? planVertical(rows, titles, available, ascii)
+  const plan = wide ?? planVertical(rows, titles, available, ascii)
+  return plan === undefined ? undefined : centerPlan(plan, available)
 }
 
 export type TreeItem = { readonly id: SessionId; readonly lines: readonly string[] }
