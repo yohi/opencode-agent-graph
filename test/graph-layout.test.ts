@@ -144,6 +144,11 @@ const byID = (plan: GraphPlan, id: string) => plan.nodes.find((n) => n.id === id
 test("a lone root is one boxed node without connectors", () => {
   const plan = planGraph(rowsOf([node("root", undefined, { agent: "build" })]), 100, false)!
   assert.equal(plan.nodes.length, 1)
+  assert.ok(plan.nodes[0]!.x > 0, "the graph is horizontally centered in the available panel width")
+  assert.ok(
+    Math.abs(plan.nodes[0]!.x - (plan.width - plan.nodes[0]!.width - plan.nodes[0]!.x)) <= 1,
+    "left and right graph margins are balanced",
+  )
   assert.equal(plan.connectors.join("").trim(), "")
   assert.match(text(plan.nodes[0]!), /build[\s\S]*running[\s\S]*model \?/)
   assert.ok(plan.nodes[0]!.width < 50, "node is sized to its content, not to the panel")
