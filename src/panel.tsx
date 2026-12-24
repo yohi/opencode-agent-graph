@@ -316,23 +316,27 @@ export function AgentGraphPanel(props: {
         )}
       </For>
       <Show when={layout().mode !== "summary"}>
-        <Show when={plan() !== undefined} fallback={<For each={rows()}>{treeRow}</For>}>
-          <box position="relative" width={plan()?.width ?? 0} height={plan()?.height ?? 0} flexShrink={0}>
-            {/* Painted first, so nodes always cover their own cells. */}
-            <text
-              position="absolute"
-              left={0}
-              top={0}
-              width={plan()?.width ?? 0}
-              height={plan()?.height ?? 0}
-              fg={theme().text.muted}
-              wrapMode="none"
-            >
-              {plan()?.connectors.join("\n") ?? ""}
-            </text>
-            <For each={nodeIDs()}>{graphNode}</For>
-          </box>
-        </Show>
+        <box flexDirection="column" flexGrow={1}>
+          <box flexGrow={1} />
+          <Show when={plan() !== undefined} fallback={<For each={rows()}>{treeRow}</For>}>
+            <box position="relative" width={plan()?.width ?? 0} height={plan()?.height ?? 0} flexShrink={0}>
+              {/* Painted first, so nodes always cover their own cells. */}
+              <text
+                position="absolute"
+                left={0}
+                top={0}
+                width={plan()?.width ?? 0}
+                height={plan()?.height ?? 0}
+                fg={theme().text.muted}
+                wrapMode="none"
+              >
+                {plan()?.connectors.join("\n") ?? ""}
+              </text>
+              <For each={nodeIDs()}>{graphNode}</For>
+            </box>
+          </Show>
+          <box flexGrow={1} />
+        </box>
         <Show when={selectedRow()}>
           {(row: () => TreeRow) => (
             <box
