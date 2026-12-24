@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/yohi/opencode-agent-graph/compare/v0.4.0...v0.5.0) (2026-12-24)
+
+
+### Features
+
+* グラフ表示を縦中央に配置 ([3c4f40d](https://github.com/yohi/opencode-agent-graph/commit/3c4f40da68a44c9803d41e5d4cfa43ffaa499718))
+* グラフ表示を縦中央に配置 ([ce14945](https://github.com/yohi/opencode-agent-graph/commit/ce1494547bb690218dc72aed0595a110ad22036f))
+
 ## [0.4.0](https://github.com/yohi/opencode-agent-graph/compare/v0.3.0...v0.4.0) (2026-12-23)
 
 
