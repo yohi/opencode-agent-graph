@@ -160,7 +160,7 @@ function centerPlan(plan: GraphPlan, available: number): GraphPlan {
     ...plan,
     width: Math.max(plan.width + offset, available),
     nodes: plan.nodes.map((node) => ({ ...node, x: node.x + offset })),
-    connectors: plan.connectors.map((line) => `${" ".repeat(offset)}${line}`),
+    connectors: plan.connectors.map((line) => (line.length === 0 ? "" : `${" ".repeat(offset)}${line}`)),
   }
 }
 

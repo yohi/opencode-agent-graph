@@ -149,6 +149,7 @@ test("a lone root is one boxed node without connectors", () => {
     Math.abs(plan.nodes[0]!.x - (plan.width - plan.nodes[0]!.width - plan.nodes[0]!.x)) <= 1,
     "left and right graph margins are balanced",
   )
+  assert.ok(plan.connectors.every((line) => line === ""), "centering keeps connector blank rows empty")
   assert.equal(plan.connectors.join("").trim(), "")
   assert.match(text(plan.nodes[0]!), /build[\s\S]*running[\s\S]*model \?/)
   assert.ok(plan.nodes[0]!.width < 50, "node is sized to its content, not to the panel")
